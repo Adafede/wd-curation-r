@@ -1,3 +1,6 @@
+if (!requireNamespace("curl", quietly = TRUE)) {
+  install.packages("curl")
+}
 if (!requireNamespace("duckplyr", quietly = TRUE)) {
   install.packages("duckplyr")
 }
@@ -101,7 +104,7 @@ deprecate_final <- surechembl_ids |>
       x = structure,
       fixed = TRUE
     ),
-    structure_id_pubchem = gsub(
+    structure_id_surechembl = gsub(
       pattern = "http://www.wikidata.org/entity/",
       replacement = "",
       x = structure_id_surechembl,
