@@ -463,7 +463,7 @@ fetch_pubchem_qlever <- function(
   min_delay <- .assert_nonneg_num(min_delay, "min_delay")
 
   keys <- unique(inchikeys[validate_inchikey(inchikeys)])
-  empty_dt <- data.table::data.table(id = character(), key = character())
+  empty_dt <- .make_dt(id = character(), key = character())
   if (length(keys) == 0L) {
     return(empty_dt)
   }
@@ -497,7 +497,7 @@ fetch_pubchem_qlever <- function(
     }
     data.table::setnames(dt, tolower(sub("^\\?+", "", names(dt))))
     .assert_data_frame_cols(dt, c("cid", "inchikey"), "qlever_pubchem")
-    out <- data.table::data.table(
+    out <- .make_dt(
       id = trimws(as.character(dt[["cid"]])),
       key = trimws(as.character(dt[["inchikey"]]))
     )

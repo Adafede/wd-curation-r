@@ -25,7 +25,7 @@ parse_sdf_records <- function(
   .assert_scalar_chr(id_tag, "id_tag")
   .assert_scalar_chr(key_tag, "key_tag")
 
-  empty_dt <- data.table::data.table(id = character(), key = character())
+  empty_dt <- .make_dt(id = character(), key = character())
   if (length(lines) == 0L) {
     return(empty_dt)
   }
@@ -52,7 +52,7 @@ parse_sdf_records <- function(
     vals
   }
 
-  out <- data.table::data.table(
+  out <- .make_dt(
     id = extract_tag(id_tag),
     key = extract_tag(key_tag)
   )
@@ -124,7 +124,7 @@ download_source <- function(
 }
 
 .clean_source_table <- function(id, key) {
-  dt <- data.table::data.table(
+  dt <- .make_dt(
     id = trimws(as.character(id)),
     key = trimws(as.character(key))
   )
@@ -280,7 +280,7 @@ download_source <- function(
   parts <- lapply(extracted, function(f) {
     df <- as.data.frame(readxl::read_xlsx(f), stringsAsFactors = FALSE)
     .assert_data_frame_cols(df, c("DTXSID", "INCHIKEY"), basename(f))
-    data.table::data.table(
+    .make_dt(
       id = as.character(df[["DTXSID"]]),
       key = as.character(df[["INCHIKEY"]])
     )
