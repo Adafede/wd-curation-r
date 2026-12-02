@@ -102,6 +102,17 @@
   is.na(x) | grepl("[\"|\r\n\t]", x, perl = TRUE)
 }
 
+.make_dt <- function(...) {
+  cols <- list(...)
+  lens <- lengths(cols)
+  max_len <- max(lens)
+  if (max_len > 1L && any(lens == 1L)) {
+    cols[lens == 1L] <- lapply(cols[lens == 1L], rep, times = max_len)
+  }
+  dt <- data.table::as.data.table(cols)
+  dt
+}
+
 #' Strip Wikidata Entity URI Prefixes
 #'
 #' Removes `http://www.wikidata.org/entity/` or

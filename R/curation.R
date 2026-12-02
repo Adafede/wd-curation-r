@@ -170,7 +170,7 @@ format_ranker <- function(deprecations, database, reason_qid = "Q25895909") {
   )
   dt <- data.table::as.data.table(wd_claims)
   if (nrow(dt) == 0L) {
-    return(data.table::data.table(
+    return(.make_dt(
       structure = character(),
       external_id = character(),
       key = character(),
@@ -183,7 +183,7 @@ format_ranker <- function(deprecations, database, reason_qid = "Q25895909") {
   } else {
     rep(NA_character_, nrow(dt))
   }
-  out <- data.table::data.table(
+  out <- .make_dt(
     structure = strip_wikidata_prefix(as.character(dt[["structure"]])),
     external_id = strip_wikidata_prefix(as.character(dt[["external_id"]])),
     key = trimws(as.character(dt[["key"]])),
@@ -201,9 +201,9 @@ format_ranker <- function(deprecations, database, reason_qid = "Q25895909") {
   )
   dt <- data.table::as.data.table(wd_structures)
   if (nrow(dt) == 0L) {
-    return(data.table::data.table(structure = character(), key = character()))
+    return(.make_dt(structure = character(), key = character()))
   }
-  out <- data.table::data.table(
+  out <- .make_dt(
     structure = strip_wikidata_prefix(as.character(dt[["structure"]])),
     key = trimws(as.character(dt[["key"]]))
   )
@@ -219,8 +219,8 @@ format_ranker <- function(deprecations, database, reason_qid = "Q25895909") {
   .assert_data_frame_cols(external_data, c("id", "key"), "external_data")
   dt <- data.table::as.data.table(external_data)
   if (nrow(dt) == 0L) {
-    empty_ext <- data.table::data.table(id = character(), key = character())
-    empty_inv <- data.table::data.table(
+    empty_ext <- .make_dt(id = character(), key = character())
+    empty_inv <- .make_dt(
       id = character(),
       key = character(),
       reason = character()
@@ -244,11 +244,11 @@ format_ranker <- function(deprecations, database, reason_qid = "Q25895909") {
   reason[!id_ok & key_ok] <- "invalid_external_id"
   reason[id_ok & !key_ok] <- paste0("invalid_", spec$match_type)
 
-  valid_dt <- unique(data.table::data.table(
+  valid_dt <- unique(.make_dt(
     id = ids[valid_mask],
     key = keys[valid_mask]
   ))
-  invalid_dt <- unique(data.table::data.table(
+  invalid_dt <- unique(.make_dt(
     id = ids[!valid_mask],
     key = keys[!valid_mask],
     reason = reason[!valid_mask]
@@ -263,7 +263,7 @@ format_ranker <- function(deprecations, database, reason_qid = "Q25895909") {
   valid_claims,
   spec
 ) {
-  empty_conflicts <- data.table::data.table(
+  empty_conflicts <- .make_dt(
     qid = character(),
     property = character(),
     key = character(),
@@ -301,7 +301,7 @@ format_ranker <- function(deprecations, database, reason_qid = "Q25895909") {
       )
       diff_rows <- joined[joined[["id"]] != joined[["existing_id"]]]
       if (nrow(diff_rows) > 0L) {
-        parts[[length(parts) + 1L]] <- data.table::data.table(
+        parts[[length(parts) + 1L]] <- .make_dt(
           qid = diff_rows[["qid"]],
           property = spec$property,
           key = diff_rows[["key"]],
@@ -318,7 +318,7 @@ format_ranker <- function(deprecations, database, reason_qid = "Q25895909") {
     dup_keys <- unique(key_counts[["key"]][duplicated(key_counts[["key"]])])
     if (length(dup_keys) > 0L) {
       ambig <- additions[additions[["key"]] %in% dup_keys]
-      parts[[length(parts) + 1L]] <- data.table::data.table(
+      parts[[length(parts) + 1L]] <- .make_dt(
         qid = ambig[["qid"]],
         property = spec$property,
         key = ambig[["key"]],
@@ -330,7 +330,7 @@ format_ranker <- function(deprecations, database, reason_qid = "Q25895909") {
   }
 
   if (nrow(deprecations) > 0L) {
-    parts[[length(parts) + 1L]] <- data.table::data.table(
+    parts[[length(parts) + 1L]] <- .make_dt(
       qid = deprecations[["qid"]],
       property = spec$property,
       key = NA_character_,
@@ -403,7 +403,17 @@ plan_curation <- function(
 
   has_stmt_key <- !is.na(claims[["statement_key"]]) &
     nzchar(claims[["statement_key"]])
-  valid_mask <- has_stmt_key & (claims[["statement_key"]] == claims[["key"]])
+  struct_key_pairs <- paste(
+    claims[["structure"]],
+    claims[["key"]],
+    sep = "\r"
+  )
+  stmt_key_pairs <- paste(
+    claims[["structure"]],
+    claims[["statement_key"]],
+    sep = "\r"
+  )
+  valid_mask <- has_stmt_key & (stmt_key_pairs %in% struct_key_pairs)
   valid_claims <- claims[valid_mask]
 
   valid_sig <- paste(
@@ -426,7 +436,7 @@ plan_curation <- function(
   }
   deprecated_claims <- claims[dep_mask]
 
-  additions <- data.table::data.table(
+  additions <- .make_dt(
     qid = character(),
     id = character(),
     key = character()
@@ -452,7 +462,7 @@ plan_curation <- function(
         allow.cartesian = TRUE
       )
       if (nrow(joined) > 0L) {
-        additions <- unique(data.table::data.table(
+        additions <- unique(.make_dt(
           qid = joined[["structure"]],
           id = joined[["id"]],
           key = joined[["key"]]
