@@ -1,6 +1,7 @@
 Package: wdCurationR
 Title: Curate Wikidata Chemical Identifiers
 Version: 0.0.1
+Date: 2026-12-02
 Authors@R: c(
     person(
         given = "Adriano",

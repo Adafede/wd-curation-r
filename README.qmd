@@ -1,18 +1,72 @@
 ---
 format:
   gfm: default
-  html: default
 bibliography: grateful-refs.bib
 ---
 
 <!-- README.md is generated from README.qmd. Please edit that file -->
 
-# wd-curation-r
+# wdCurationR
 
-Series of programs to curate Wikidata.
+Reconciles external chemical identifier databases against Wikidata chemical
+items and generates [QuickStatements 3.0](https://qs-dev.toolforge.org/) CSV
+additions, Ranker deprecation commands, and conflict reports.
 
-Files generated in `data` can be used to update Wikidata using [QuickStatements
-3.0](https://qs-dev.toolforge.org/).
+## Supported Databases
+
+| Database | Wikidata Property | Structure Key | Source Format |
+| :--- | :--- | :--- | :--- |
+| `chebi` | `P683` | InChI (`P234`) | `chebi_tsv_gz` |
+| `drugbank` | `P715` | InChIKey (`P235`) | `drugbank_csv` |
+| `dsstox` | `P3117` | InChIKey (`P235`) | `zip_xlsx` |
+| `hmdb` | `P2057` | InChIKey (`P235`) | `zip_sdf` |
+| `npatlas` | `P7746` | InChIKey (`P235`) | `npatlas_tsv` |
+| `pubchem` | `P662` | InChIKey (`P235`) | `qlever_pubchem` |
+| `surechembl` | `P2877` | InChIKey (`P235`) | `parquet` |
+| `swisslipids` | `P8691` | InChIKey (`P235`) | `swisslipids_tsv` |
+| `unii` | `P652` | InChIKey (`P235`) | `zip_tsv` |
+
+## R API
+
+- `wd_database_registry()`, `wd_database_spec()`: Declarative configuration
+  registry for all supported databases.
+- `validate_qid()`, `validate_inchikey()`, `validate_inchi()`,
+  `validate_external_id()`, `strip_wikidata_prefix()`: Identifier and structure
+  key validators.
+- `build_claims_sparql()`, `build_structures_sparql()`, `query_sparql()`,
+  `fetch_pubchem_qlever()`: SPARQL builders and resilient HTTP client with
+  CSV/TSV fallback, exponential backoff, and QLever fallback.
+- `read_external_source()`, `parse_sdf_records()`, `download_source()`: Source
+  loaders normalized to `(id, key)`.
+- `plan_curation()`, `format_quickstatements()`, `format_ranker()`,
+  `write_curation_outputs()`: Offline reconciliation, conflict reporting, and
+  batched QuickStatements 3.0 / Ranker writers.
+- `curate_database()`, `run_curation_cli()`: End-to-end orchestration and CLI
+  entrypoint.
+
+## CLI Scripts
+
+Each wrapper under `inst/scripts/wd_add_<db>_ids.R` delegates to
+`wdCurationR::run_curation_cli()`:
+
+```sh
+Rscript inst/scripts/wd_add_pubchem_ids.R --help
+Rscript inst/scripts/wd_add_hmdb_ids.R --dry-run --conflicts-out=data/hmdb/conflicts.csv
+Rscript inst/scripts/wd_add_dsstox_ids.R --batch-size=10000
+```
+
+Supported flags: `--database=<name>`, `--source=<path|url>`, `--qs-out=<path>`,
+`--ranks-out=<path>`, `--conflicts-out=<path>`, `--endpoint=<url>`,
+`--match-mode=<key|pair>`, `--batch-size=<int>`, `--dry-run`,
+`--list-databases`, `--help`.
+
+## Output Formats
+
+- **Additions** (`<db>_ids.csv`): QuickStatements 3.0 CSV with columns `qid`,
+  `<property>`, optional `qal4390` (`Q39893449` for ChEBI), `S11797` (`Q203250`
+  for ChEBI, `Q21445422` otherwise), and `s234` / `s235`.
+- **Deprecations** (`<db>_ranks.csv`): Headerless Ranker lines
+  `QID|P*|"ID"|R-|P2241|Q25895909`.
 
 ## Additional software credits
 
@@ -21,8 +75,6 @@ Files generated in `data` can be used to update Wikidata using [QuickStatements
 #| echo: false
 #| message: false
 
-# Check if DESCRIPTION is in current dir
-# Else `altdoc` will not find the dependencies
 desc_path <- if (file.exists("DESCRIPTION")) {
   "."
 } else {

@@ -1,63 +1,103 @@
+
+
 <!-- README.md is generated from README.qmd. Please edit that file -->
 
-# wd-curation-r
+# wdCurationR
 
-Series of programs to curate Wikidata.
+Reconciles external chemical identifier databases against Wikidata
+chemical items and generates [QuickStatements
+3.0](https://qs-dev.toolforge.org/) CSV additions, Ranker deprecation
+commands, and conflict reports.
 
-Files generated in `data` can be used to update Wikidata using [QuickStatements
-3.0](https://qs-dev.toolforge.org/).
+## Supported Databases
+
+| Database      | Wikidata Property | Structure Key     | Source Format     |
+|:--------------|:------------------|:------------------|:------------------|
+| `chebi`       | `P683`            | InChI (`P234`)    | `chebi_tsv_gz`    |
+| `drugbank`    | `P715`            | InChIKey (`P235`) | `drugbank_csv`    |
+| `dsstox`      | `P3117`           | InChIKey (`P235`) | `zip_xlsx`        |
+| `hmdb`        | `P2057`           | InChIKey (`P235`) | `zip_sdf`         |
+| `npatlas`     | `P7746`           | InChIKey (`P235`) | `npatlas_tsv`     |
+| `pubchem`     | `P662`            | InChIKey (`P235`) | `qlever_pubchem`  |
+| `surechembl`  | `P2877`           | InChIKey (`P235`) | `parquet`         |
+| `swisslipids` | `P8691`           | InChIKey (`P235`) | `swisslipids_tsv` |
+| `unii`        | `P652`            | InChIKey (`P235`) | `zip_tsv`         |
+
+## R API
+
+- `wd_database_registry()`, `wd_database_spec()`: Declarative
+  configuration registry for all supported databases.
+- `validate_qid()`, `validate_inchikey()`, `validate_inchi()`,
+  `validate_external_id()`, `strip_wikidata_prefix()`: Identifier and
+  structure key validators.
+- `build_claims_sparql()`, `build_structures_sparql()`,
+  `query_sparql()`, `fetch_pubchem_qlever()`: SPARQL builders and
+  resilient HTTP client with CSV/TSV fallback, exponential backoff, and
+  QLever fallback.
+- `read_external_source()`, `parse_sdf_records()`, `download_source()`:
+  Source loaders normalized to `(id, key)`.
+- `plan_curation()`, `format_quickstatements()`, `format_ranker()`,
+  `write_curation_outputs()`: Offline reconciliation, conflict
+  reporting, and batched QuickStatements 3.0 / Ranker writers.
+- `curate_database()`, `run_curation_cli()`: End-to-end orchestration
+  and CLI entrypoint.
+
+## CLI Scripts
+
+Each wrapper under `inst/scripts/wd_add_<db>_ids.R` delegates to
+`wdCurationR::run_curation_cli()`:
+
+``` sh
+Rscript inst/scripts/wd_add_pubchem_ids.R --help
+Rscript inst/scripts/wd_add_hmdb_ids.R --dry-run --conflicts-out=data/hmdb/conflicts.csv
+Rscript inst/scripts/wd_add_dsstox_ids.R --batch-size=10000
+```
+
+Supported flags: `--database=<name>`, `--source=<path|url>`,
+`--qs-out=<path>`, `--ranks-out=<path>`, `--conflicts-out=<path>`,
+`--endpoint=<url>`, `--match-mode=<key|pair>`, `--batch-size=<int>`,
+`--dry-run`, `--list-databases`, `--help`.
+
+## Output Formats
+
+- **Additions** (`<db>_ids.csv`): QuickStatements 3.0 CSV with columns
+  `qid`, `<property>`, optional `qal4390` (`Q39893449` for ChEBI),
+  `S11797` (`Q203250` for ChEBI, `Q21445422` otherwise), and `s234` /
+  `s235`.
+- **Deprecations** (`<db>_ranks.csv`): Headerless Ranker lines
+  `QID|P*|"ID"|R-|P2241|Q25895909`.
 
 ## Additional software credits
 
-  | Package   | Version | Citation                                                                                      |
-  | :-------- | :------ | :-------------------------------------------------------------------------------------------- |
-  | base      | 4.5.2   | R Core Team (2025)                                                                            |
-  | curl      | 7.0.0   | Ooms (2025)                                                                                   |
-  | DBI       | 1.2.3   | R Special Interest Group on Databases (R-SIG-DB), Wickham, and Müller (2024)                  |
-  | devtools  | 2.4.6   | Wickham et al. (2025)                                                                         |
-  | duckdb    | 1.4.4   | Mühleisen and Raasveldt (2026)                                                                |
-  | duckplyr  | 1.1.3   | Mühleisen and Müller (2025)                                                                   |
-  | httr2     | 1.2.2   | Wickham (2025)                                                                                |
-  | knitr     | 1.51    | Xie (2014); Xie (2015); Xie (2025)                                                            |
-  | rmarkdown | 2.30    | Xie, Allaire, and Grolemund (2018); Xie, Dervieux, and Riederer (2020); Allaire et al. (2025) |
-  | stringi   | 1.8.7   | Gagolewski (2022)                                                                             |
-  | tidytable | 0.11.2  | Fairbanks (2024)                                                                              |
-  | tidyverse | 2.0.0   | Wickham et al. (2019)                                                                         |
+| Package | Version | Citation |
+|:---|:---|:---|
+| base | 4.6.2 | R Core Team (2026) |
+| curl | 8.1.0 | Ooms (2026) |
+| data.table | 1.18.6.1 | Barrett et al. (2026) |
+| DBI | 1.3.0 | R Special Interest Group on Databases (R-SIG-DB) et al. (2026) |
+| duckdb | 2.0.0 | Mühleisen and Raasveldt (2026) |
+| knitr | 1.52 | Xie (2014); Xie (2015); Xie (2026) |
+| rmarkdown | 2.32 | Xie et al. (2018); Xie et al. (2020); Allaire et al. (2026) |
+| testthat | 3.3.2 | Wickham (2011) |
+| tidyverse | 2.0.0 | Wickham et al. (2019) |
+| wdCurationR | 0.0.1 | Rutz (2026) |
 
-<div id="refs" class="references csl-bib-body hanging-indent"
-entry-spacing="0">
+<div id="refs" class="references csl-bib-body hanging-indent">
 
-<div id="ref-rmarkdown2025" class="csl-entry">
+<div id="ref-rmarkdown2026" class="csl-entry">
 
-Allaire, JJ, Yihui Xie, Christophe Dervieux, Jonathan McPherson, Javier
-Luraschi, Kevin Ushey, Aron Atkins, et al. 2025.
+Allaire, JJ, Yihui Xie, Christophe Dervieux, et al. 2026.
 *<span class="nocase">rmarkdown</span>: Dynamic Documents for r*.
 <https://github.com/rstudio/rmarkdown>.
 
 </div>
 
-<div id="ref-tidytable" class="csl-entry">
+<div id="ref-datatable" class="csl-entry">
 
-Fairbanks, Mark. 2024. *<span class="nocase">tidytable</span>: Tidy
-Interface to “<span class="nocase">data.table</span>”*.
-<https://doi.org/10.32614/CRAN.package.tidytable>.
-
-</div>
-
-<div id="ref-stringi" class="csl-entry">
-
-Gagolewski, Marek. 2022. “<span class="nocase">stringi</span>: Fast and
-Portable Character String Processing in R.” *Journal of Statistical
-Software* 103 (2): 1–59. <https://doi.org/10.18637/jss.v103.i02>.
-
-</div>
-
-<div id="ref-duckplyr" class="csl-entry">
-
-Mühleisen, Hannes, and Kirill Müller. 2025.
-*<span class="nocase">duckplyr</span>: A “DuckDB”-Backed Version of
-“<span class="nocase">dplyr</span>”*.
-<https://doi.org/10.32614/CRAN.package.duckplyr>.
+Barrett, Tyson, Matt Dowle, Arun Srinivasan, et al. 2026.
+*<span class="nocase">data.table</span>: Extension of
+“<span class="nocase">data.frame</span>”*.
+<https://doi.org/10.32614/CRAN.package.data.table>.
 
 </div>
 
@@ -71,7 +111,7 @@ Management System*. <https://doi.org/10.32614/CRAN.package.duckdb>.
 
 <div id="ref-curl" class="csl-entry">
 
-Ooms, Jeroen. 2025. *<span class="nocase">curl</span>: A Modern and
+Ooms, Jeroen. 2026. *<span class="nocase">curl</span>: A Modern and
 Flexible Web Client for r*.
 <https://doi.org/10.32614/CRAN.package.curl>.
 
@@ -79,41 +119,41 @@ Flexible Web Client for r*.
 
 <div id="ref-base" class="csl-entry">
 
-R Core Team. 2025. *R: A Language and Environment for Statistical
-Computing*. Vienna, Austria: R Foundation for Statistical Computing.
-<https://www.R-project.org/>.
+R Core Team. 2026. *R: A Language and Environment for Statistical
+Computing*. R Foundation for Statistical Computing.
+<https://doi.org/10.32614/R.manuals>.
 
 </div>
 
 <div id="ref-DBI" class="csl-entry">
 
 R Special Interest Group on Databases (R-SIG-DB), Hadley Wickham, and
-Kirill Müller. 2024. *DBI: R Database Interface*.
+Kirill Müller. 2026. *DBI: R Database Interface*.
 <https://doi.org/10.32614/CRAN.package.DBI>.
 
 </div>
 
-<div id="ref-httr2" class="csl-entry">
+<div id="ref-wdCurationR" class="csl-entry">
 
-Wickham, Hadley. 2025. *Httr2: Perform HTTP Requests and Process the
-Responses*. <https://doi.org/10.32614/CRAN.package.httr2>.
+Rutz, Adriano. 2026. *<span class="nocase">wdCurationR</span>: Curate
+Wikidata Chemical Identifiers*.
+<https://github.com/Adafede/wd-curation-r>.
+
+</div>
+
+<div id="ref-testthat" class="csl-entry">
+
+Wickham, Hadley. 2011. “<span class="nocase">testthat</span>: Get
+Started with Testing.” *The R Journal* 3: 5–10.
+<https://journal.r-project.org/articles/RJ-2011-002/>.
 
 </div>
 
 <div id="ref-tidyverse" class="csl-entry">
 
-Wickham, Hadley, Mara Averick, Jennifer Bryan, Winston Chang, Lucy
-D’Agostino McGowan, Romain François, Garrett Grolemund, et al. 2019.
-“Welcome to the <span class="nocase">tidyverse</span>.” *Journal of Open
-Source Software* 4 (43): 1686. <https://doi.org/10.21105/joss.01686>.
-
-</div>
-
-<div id="ref-devtools" class="csl-entry">
-
-Wickham, Hadley, Jim Hester, Winston Chang, and Jennifer Bryan. 2025.
-*<span class="nocase">devtools</span>: Tools to Make Developing r
-Packages Easier*. <https://doi.org/10.32614/CRAN.package.devtools>.
+Wickham, Hadley, Mara Averick, Jennifer Bryan, et al. 2019. “Welcome to
+the <span class="nocase">tidyverse</span>.” *Journal of Open Source
+Software* 4 (43): 1686. <https://doi.org/10.21105/joss.01686>.
 
 </div>
 
@@ -128,31 +168,31 @@ and Roger D. Peng. Chapman; Hall/CRC.
 
 <div id="ref-knitr2015" class="csl-entry">
 
-———. 2015. *Dynamic Documents with R and Knitr*. 2nd ed. Boca Raton,
-Florida: Chapman; Hall/CRC. <https://yihui.org/knitr/>.
+Xie, Yihui. 2015. *Dynamic Documents with R and Knitr*. 2nd ed. Chapman;
+Hall/CRC. <https://yihui.org/knitr/>.
 
 </div>
 
-<div id="ref-knitr2025" class="csl-entry">
+<div id="ref-knitr2026" class="csl-entry">
 
-———. 2025. *<span class="nocase">knitr</span>: A General-Purpose Package
-for Dynamic Report Generation in R*. <https://yihui.org/knitr/>.
+Xie, Yihui. 2026. *<span class="nocase">knitr</span>: A General-Purpose
+Package for Dynamic Report Generation in R*. <https://yihui.org/knitr/>.
 
 </div>
 
 <div id="ref-rmarkdown2018" class="csl-entry">
 
 Xie, Yihui, J. J. Allaire, and Garrett Grolemund. 2018. *R Markdown: The
-Definitive Guide*. Boca Raton, Florida: Chapman; Hall/CRC.
-<https://bookdown.org/yihui/rmarkdown>.
+Definitive Guide*. Chapman; Hall/CRC.
+<https://pkg.yihui.org/rmarkdown-book/>.
 
 </div>
 
 <div id="ref-rmarkdown2020" class="csl-entry">
 
 Xie, Yihui, Christophe Dervieux, and Emily Riederer. 2020. *R Markdown
-Cookbook*. Boca Raton, Florida: Chapman; Hall/CRC.
-<https://bookdown.org/yihui/rmarkdown-cookbook>.
+Cookbook*. Chapman; Hall/CRC.
+<https://pkg.yihui.org/rmarkdown-cookbook/>.
 
 </div>
 
