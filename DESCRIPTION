@@ -1,37 +1,41 @@
 Package: wdCurationR
-Title: wdCurationR
+Title: Curate Wikidata Chemical Identifiers
 Version: 0.0.1
-Author: Adriano Rutz
 Authors@R: c(
-    person("Adriano", "Rutz", , "rutz@imsb.biol.ethz.ch", role = c("aut", "cre"),
-           comment = c(ORCID = "0000-0003-0443-9902"))
+    person(
+        given = "Adriano",
+        family = "Rutz",
+        email = "rutz@imsb.biol.ethz.ch",
+        role = c("aut", "cre"),
+        comment = c(ORCID = "0000-0003-0443-9902")
+    )
   )
-Maintainer: Adriano Rutz <rutz@imsb.biol.ethz.ch>
-Description: Series of programs to curate Wikidata.
-License: GPL (>= 3)
-URL: https://github.com/Adafede/wd-curation-r,
-    https://github.com/Adafede/wd-curation-r/
-BugReports:
-    https://github.com/Adafede/wd-curation-r/issues
+Description: Reconciles external chemical identifier databases (ChEBI,
+    DrugBank, DSSTox, HMDB, NP Atlas, PubChem, SureChEMBL, SwissLipids,
+    and UNII) against Wikidata chemical items using SPARQL queries,
+    identifier validation, conflict detection, QuickStatements 3.0 CSV
+    generation, and Ranker deprecation commands.
+License: AGPL (>= 3)
+URL: https://github.com/Adafede/wd-curation-r
+BugReports: https://github.com/Adafede/wd-curation-r/issues
 Depends:
     R (>= 4.1.0)
 Imports:
     curl (>= 5.2.1),
-    DBI (>= 1.2.3),
-    devtools (>= 2.4.5),
-    duckdb (>= 1.4.1),
-    duckplyr (>= 1.1.2),
-    httr2 (>= 1.2.2),
-    readxl (>= 1.4.5),
-    rlang (>= 1.1.4),
-    stringi (>= 1.8.7),
-    tidytable (>= 0.11.1)
-Suggests:
-    roxygen2 (>= 8.0.0),
+    data.table (>= 1.15.0),
     utils
+Suggests:
+    DBI (>= 1.2.3),
+    duckdb (>= 1.4.1),
+    knitr,
+    lintr,
+    readxl (>= 1.4.5),
+    rmarkdown,
+    roxygen2 (>= 7.3.0),
+    testthat (>= 3.0.0)
 ByteCompile: TRUE
 Config/roxygen2/markdown: TRUE
-Config/roxygen2/version: 8.0.0
+Config/roxygen2/version: 8.1.1
+Config/testthat/edition: 3
 Encoding: UTF-8
 Language: en-US
-LazyData: TRUE

@@ -1,7 +1,13 @@
 ^.*\.Rproj$
+^LICENSE$
+^README\.qmd$
 ^[.]?air[.]toml$
+^\.DS_Store$
 ^\.Rproj\.user$
 ^\.github$
+^\.lintr$
 ^\.vscode$
 ^codemeta\.json$
+^data$
+^grateful-refs\.bib$
 ^prek[.]toml$

@@ -1,0 +1,461 @@
+#' Parse Chemical Records from SDF Lines
+#'
+#' Extracts identifier and structure key fields per `$$$$`-delimited SDF record
+#' safely, preventing column misalignment when individual records omit tags.
+#'
+#' @param lines Character vector of lines read from an SDF file.
+#' @param id_tag Character(1). SDF data header preceding the identifier value.
+#' @param key_tag Character(1). SDF data header preceding the structure key
+#'   value.
+#'
+#' @return A `data.table` with character columns `id` and `key`.
+#' @export
+#'
+#' @examples
+#' sdf <- c("mol1", "$$$$", "> <DATABASE_ID>", "HMDB0000001", "$$$$")
+#' parse_sdf_records(sdf)
+parse_sdf_records <- function(
+  lines,
+  id_tag = "> <DATABASE_ID>",
+  key_tag = "> <INCHI_KEY>"
+) {
+  if (!is.character(lines)) {
+    stop("`lines` must be a character vector.", call. = FALSE)
+  }
+  .assert_scalar_chr(id_tag, "id_tag")
+  .assert_scalar_chr(key_tag, "key_tag")
+
+  empty_dt <- data.table::data.table(id = character(), key = character())
+  if (length(lines) == 0L) {
+    return(empty_dt)
+  }
+
+  delim <- lines == "$$$$"
+  rec_id <- cumsum(delim) + 1L
+  n_rec <- max(rec_id)
+  if (n_rec == 0L) {
+    return(empty_dt)
+  }
+
+  extract_tag <- function(tag) {
+    vals <- rep(NA_character_, n_rec)
+    idx <- which(lines == tag)
+    idx <- idx[idx < length(lines)]
+    if (length(idx) == 0L) {
+      return(vals)
+    }
+    raw_vals <- trimws(lines[idx + 1L])
+    raw_vals[raw_vals == "" | raw_vals == "$$$$"] <- NA_character_
+    recs <- rec_id[idx]
+    keep <- !duplicated(recs)
+    vals[recs[keep]] <- raw_vals[keep]
+    vals
+  }
+
+  out <- data.table::data.table(
+    id = extract_tag(id_tag),
+    key = extract_tag(key_tag)
+  )
+  out[!is.na(out[["id"]]) & !is.na(out[["key"]])]
+}
+
+#' Download an External Source File with Retry
+#'
+#' Downloads `url` to `destfile` using [curl::curl_fetch_disk()] (or a custom
+#' `fetcher`) with exponential backoff on HTTP 429/5xx errors.
+#'
+#' @param url Character(1). Source URL.
+#' @param destfile Character(1). Destination path on disk.
+#' @param timeout Numeric(1). Request timeout in seconds (default `600`).
+#' @param max_retries Integer(1). Maximum HTTP attempts (default `3L`).
+#' @param backoff_base Numeric(1). Base backoff delay in seconds (default `1`).
+#' @param agent Character(1). HTTP `User-Agent` header.
+#' @param fetcher Optional fetch function for testing.
+#'
+#' @return Character(1) `destfile` path.
+#' @export
+#'
+#' @examples
+#' tmp <- tempfile()
+#' mock <- function(url, destfile, ...) {
+#'   writeLines("ok", destfile)
+#'   list(status_code = 200L, headers = list(), path = destfile)
+#' }
+#' download_source(
+#'   "https://example.org/data.tsv",
+#'   destfile = tmp,
+#'   fetcher = mock
+#' )
+#' unlink(tmp)
+download_source <- function(
+  url,
+  destfile = tempfile(),
+  timeout = 600,
+  max_retries = 3L,
+  backoff_base = 1,
+  agent = "wdCurationR (https://github.com/Adafede/wd-curation-r)",
+  fetcher = NULL
+) {
+  .assert_scalar_chr(url, "url")
+  .assert_scalar_chr(destfile, "destfile")
+  timeout <- .assert_positive_num(timeout, "timeout")
+  max_retries <- .assert_positive_int(max_retries, "max_retries")
+  backoff_base <- .assert_nonneg_num(backoff_base, "backoff_base")
+  .assert_scalar_chr(agent, "agent")
+
+  dir_out <- dirname(destfile)
+  if (!dir.exists(dir_out)) {
+    dir.create(dir_out, recursive = TRUE)
+  }
+
+  .perform_fetch_with_retry(
+    url = url,
+    destfile = destfile,
+    headers = c("User-Agent" = agent),
+    timeout = timeout,
+    post = FALSE,
+    postfields = NULL,
+    max_retries = max_retries,
+    backoff_base = backoff_base,
+    min_delay = 0,
+    fetcher = fetcher
+  )
+  destfile
+}
+
+.clean_source_table <- function(id, key) {
+  dt <- data.table::data.table(
+    id = trimws(as.character(id)),
+    key = trimws(as.character(key))
+  )
+  keep <- !is.na(dt[["id"]]) &
+    nzchar(dt[["id"]]) &
+    !is.na(dt[["key"]]) &
+    nzchar(dt[["key"]])
+  dt <- unique(dt[keep])
+  if (nrow(dt) > 0L) {
+    data.table::setorderv(dt, c("key", "id"))
+  }
+  dt
+}
+
+.read_chebi_tsv <- function(path) {
+  dt <- data.table::fread(
+    file = path,
+    showProgress = FALSE,
+    data.table = TRUE,
+    colClasses = "character"
+  )
+  .assert_data_frame_cols(
+    dt,
+    c("compound_id", "standard_inchi", "molfile"),
+    "chebi_source"
+  )
+  keep <- !grepl("M  STY", dt[["molfile"]], fixed = TRUE) &
+    !is.na(dt[["standard_inchi"]]) &
+    nzchar(trimws(dt[["standard_inchi"]]))
+  .clean_source_table(
+    id = dt[["compound_id"]][keep],
+    key = dt[["standard_inchi"]][keep]
+  )
+}
+
+.read_drugbank_csv <- function(path) {
+  dt <- data.table::fread(
+    file = path,
+    select = c("DrugBank ID", "Standard InChI Key"),
+    showProgress = FALSE,
+    data.table = TRUE,
+    colClasses = "character"
+  )
+  .assert_data_frame_cols(
+    dt,
+    c("DrugBank ID", "Standard InChI Key"),
+    "drugbank_source"
+  )
+  .clean_source_table(
+    id = dt[["DrugBank ID"]],
+    key = dt[["Standard InChI Key"]]
+  )
+}
+
+.read_npatlas_tsv <- function(path) {
+  dt <- data.table::fread(
+    file = path,
+    select = c("npaid", "compound_inchikey"),
+    showProgress = FALSE,
+    data.table = TRUE,
+    colClasses = "character"
+  )
+  .assert_data_frame_cols(
+    dt,
+    c("npaid", "compound_inchikey"),
+    "npatlas_source"
+  )
+  .clean_source_table(
+    id = dt[["npaid"]],
+    key = dt[["compound_inchikey"]]
+  )
+}
+
+.read_swisslipids_tsv <- function(path) {
+  dt <- data.table::fread(
+    file = path,
+    select = c("Lipid ID", "InChI key (pH7.3)"),
+    showProgress = FALSE,
+    data.table = TRUE,
+    colClasses = "character"
+  )
+  .assert_data_frame_cols(
+    dt,
+    c("Lipid ID", "InChI key (pH7.3)"),
+    "swisslipids_source"
+  )
+  keys <- sub("^InChIKey=", "", dt[["InChI key (pH7.3)"]], perl = TRUE)
+  keys[keys == "-"] <- NA_character_
+  .clean_source_table(id = dt[["Lipid ID"]], key = keys)
+}
+
+.read_zip_sdf <- function(path) {
+  exdir <- tempfile("wd_sdf_")
+  dir.create(exdir, recursive = TRUE)
+  on.exit(unlink(exdir, recursive = TRUE), add = TRUE)
+
+  members <- utils::unzip(zipfile = path, list = TRUE)$Name
+  sdf_files <- members[grepl("\\.sdf$", members, ignore.case = TRUE)]
+  if (length(sdf_files) == 0L) {
+    stop("No .sdf file found inside zip archive: ", path, call. = FALSE)
+  }
+  extracted <- utils::unzip(zipfile = path, files = sdf_files, exdir = exdir)
+  parts <- lapply(extracted, function(f) {
+    parse_sdf_records(readLines(f, warn = FALSE, encoding = "UTF-8"))
+  })
+  dt <- data.table::rbindlist(parts, use.names = TRUE)
+  .clean_source_table(id = dt[["id"]], key = dt[["key"]])
+}
+
+.read_zip_unii <- function(path) {
+  exdir <- tempfile("wd_unii_")
+  dir.create(exdir, recursive = TRUE)
+  on.exit(unlink(exdir, recursive = TRUE), add = TRUE)
+
+  members <- utils::unzip(zipfile = path, list = TRUE)$Name
+  target <- members[grepl("^UNII_Records_.*\\.txt$", basename(members))]
+  if (length(target) == 0L) {
+    stop(
+      "No UNII_Records_*.txt file found inside zip archive: ",
+      path,
+      call. = FALSE
+    )
+  }
+  extracted <- utils::unzip(zipfile = path, files = target[1L], exdir = exdir)
+  dt <- data.table::fread(
+    file = extracted[1L],
+    select = c("UNII", "INCHIKEY"),
+    showProgress = FALSE,
+    data.table = TRUE,
+    colClasses = "character"
+  )
+  .assert_data_frame_cols(dt, c("UNII", "INCHIKEY"), "unii_source")
+  .clean_source_table(id = dt[["UNII"]], key = dt[["INCHIKEY"]])
+}
+
+.read_zip_dsstox <- function(path) {
+  if (!requireNamespace("readxl", quietly = TRUE)) {
+    stop(
+      "Package `readxl` is required to read DSSTox Excel archives.",
+      call. = FALSE
+    )
+  }
+  exdir <- tempfile("wd_dsstox_")
+  dir.create(exdir, recursive = TRUE)
+  on.exit(unlink(exdir, recursive = TRUE), add = TRUE)
+
+  members <- utils::unzip(zipfile = path, list = TRUE)$Name
+  xlsx_files <- members[grepl("\\.xlsx$", members, ignore.case = TRUE)]
+  if (length(xlsx_files) == 0L) {
+    stop("No .xlsx files found inside zip archive: ", path, call. = FALSE)
+  }
+  extracted <- utils::unzip(zipfile = path, files = xlsx_files, exdir = exdir)
+  parts <- lapply(extracted, function(f) {
+    df <- as.data.frame(readxl::read_xlsx(f), stringsAsFactors = FALSE)
+    .assert_data_frame_cols(df, c("DTXSID", "INCHIKEY"), basename(f))
+    data.table::data.table(
+      id = as.character(df[["DTXSID"]]),
+      key = as.character(df[["INCHIKEY"]])
+    )
+  })
+  dt <- data.table::rbindlist(parts, use.names = TRUE)
+  .clean_source_table(id = dt[["id"]], key = dt[["key"]])
+}
+
+.read_surechembl_parquet <- function(path, inchikeys = NULL) {
+  if (
+    !requireNamespace("DBI", quietly = TRUE) ||
+      !requireNamespace("duckdb", quietly = TRUE)
+  ) {
+    stop(
+      "Packages `DBI` and `duckdb` are required to read SureChEMBL parquet.",
+      call. = FALSE
+    )
+  }
+  con <- DBI::dbConnect(duckdb::duckdb(), dbdir = ":memory:")
+  on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
+
+  escaped_path <- gsub("'", "''", path, fixed = TRUE)
+  if (!is.null(inchikeys) && length(inchikeys) > 0L) {
+    keys_df <- data.frame(
+      inchikey = unique(as.character(inchikeys)),
+      stringsAsFactors = FALSE
+    )
+    duckdb::duckdb_register(con, "wd_inchikeys", keys_df)
+    on.exit(duckdb::duckdb_unregister(con, "wd_inchikeys"), add = TRUE)
+    sql <- paste0(
+      "SELECT DISTINCT CAST(p.id AS VARCHAR) AS id, ",
+      "CAST(p.inchi_key AS VARCHAR) AS key ",
+      "FROM read_parquet('",
+      escaped_path,
+      "') AS p ",
+      "INNER JOIN wd_inchikeys AS w ",
+      "ON p.inchi_key = w.inchikey"
+    )
+  } else {
+    sql <- paste0(
+      "SELECT DISTINCT CAST(id AS VARCHAR) AS id, ",
+      "CAST(inchi_key AS VARCHAR) AS key ",
+      "FROM read_parquet('",
+      escaped_path,
+      "') ",
+      "WHERE inchi_key IS NOT NULL AND inchi_key <> ''"
+    )
+  }
+  res <- DBI::dbGetQuery(con, sql)
+  .clean_source_table(id = res[["id"]], key = res[["key"]])
+}
+
+#' Read and Normalize an External Chemical Database Source
+#'
+#' Loads an external chemical database from `path` (or downloads/queries the
+#' configured upstream source when `path` is `NULL`) and returns a normalized
+#' `data.table` with columns `id` and `key`.
+#'
+#' @param database Character(1). Supported database key.
+#' @param path Optional character(1) local file path or URL override.
+#' @param inchikeys Optional character vector of InChIKeys used to scope
+#'   QLever PubChem or SureChEMBL Parquet queries.
+#' @param endpoint Optional character(1) endpoint override for QLever PubChem.
+#' @param chunk_size Optional integer(1) chunk size for QLever PubChem.
+#' @param min_chunk_size Integer(1). Minimum chunk size for QLever bisection.
+#' @param timeout Numeric(1). Request timeout in seconds (default `600`).
+#' @param max_retries Integer(1). Maximum HTTP attempts (default `3L`).
+#' @param backoff_base Numeric(1). Base backoff delay in seconds (default `1`).
+#' @param min_delay Numeric(1). Minimum delay before HTTP requests
+#'   (default `0`).
+#' @param fetcher Optional fetch function for testing.
+#'
+#' @return A `data.table` with character columns `id` and `key`.
+#' @export
+#'
+#' @examples
+#' tmp <- tempfile(fileext = ".tsv")
+#' writeLines(
+#'   c("npaid\tcompound_inchikey", "NPA000001\tBSYNRYMUTXBXSQ-UHFFFAOYSA-N"),
+#'   tmp
+#' )
+#' read_external_source("npatlas", path = tmp)
+#' unlink(tmp)
+read_external_source <- function(
+  database,
+  path = NULL,
+  inchikeys = NULL,
+  endpoint = NULL,
+  chunk_size = NULL,
+  min_chunk_size = 1000L,
+  timeout = 600,
+  max_retries = 3L,
+  backoff_base = 1,
+  min_delay = 0,
+  fetcher = NULL
+) {
+  spec <- wd_database_spec(database)
+  if (!is.null(path)) {
+    .assert_scalar_chr(path, "path")
+  }
+
+  if (identical(spec$source_format, "qlever_pubchem") && is.null(path)) {
+    if (is.null(inchikeys)) {
+      stop(
+        "`inchikeys` must be provided when querying PubChem via QLever.",
+        call. = FALSE
+      )
+    }
+    ep <- if (is.null(endpoint)) spec$source_url else endpoint
+    cs <- if (is.null(chunk_size)) spec$batch_size else chunk_size
+    return(fetch_pubchem_qlever(
+      inchikeys = inchikeys,
+      endpoint = ep,
+      chunk_size = cs,
+      min_chunk_size = min_chunk_size,
+      timeout = timeout,
+      max_retries = max_retries,
+      backoff_base = backoff_base,
+      min_delay = min_delay,
+      fetcher = fetcher
+    ))
+  }
+
+  target <- if (is.null(path)) spec$source_url else path
+  local_path <- target
+  if (grepl("^https?://", target, perl = TRUE)) {
+    ext <- if (grepl("\\.zip($|\\?)", target, ignore.case = TRUE)) {
+      ".zip"
+    } else if (grepl("\\.gz($|\\?)", target, ignore.case = TRUE)) {
+      ".tsv.gz"
+    } else if (grepl("\\.parquet($|\\?)", target, ignore.case = TRUE)) {
+      ".parquet"
+    } else {
+      ".dat"
+    }
+    local_path <- tempfile(fileext = ext)
+    on.exit(unlink(local_path), add = TRUE)
+    download_source(
+      url = target,
+      destfile = local_path,
+      timeout = timeout,
+      max_retries = max_retries,
+      backoff_base = backoff_base,
+      fetcher = fetcher
+    )
+  } else if (!file.exists(local_path)) {
+    stop("External source file does not exist: ", local_path, call. = FALSE)
+  }
+
+  switch(
+    spec$source_format,
+    chebi_tsv_gz = .read_chebi_tsv(local_path),
+    drugbank_csv = .read_drugbank_csv(local_path),
+    npatlas_tsv = .read_npatlas_tsv(local_path),
+    swisslipids_tsv = .read_swisslipids_tsv(local_path),
+    zip_sdf = .read_zip_sdf(local_path),
+    zip_tsv = .read_zip_unii(local_path),
+    zip_xlsx = .read_zip_dsstox(local_path),
+    parquet = .read_surechembl_parquet(local_path, inchikeys = inchikeys),
+    qlever_pubchem = .read_pubchem_local(local_path),
+    stop("Unsupported source format: ", spec$source_format, call. = FALSE)
+  )
+}
+
+.read_pubchem_local <- function(path) {
+  dt <- data.table::fread(
+    file = path,
+    showProgress = FALSE,
+    data.table = TRUE,
+    colClasses = "character"
+  )
+  data.table::setnames(dt, tolower(names(dt)))
+  if (all(c("cid", "inchikey") %in% names(dt))) {
+    return(.clean_source_table(id = dt[["cid"]], key = dt[["inchikey"]]))
+  }
+  .assert_data_frame_cols(dt, c("id", "key"), "pubchem_source")
+  .clean_source_table(id = dt[["id"]], key = dt[["key"]])
+}
