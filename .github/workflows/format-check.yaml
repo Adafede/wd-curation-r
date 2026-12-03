@@ -17,7 +17,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: posit-dev/setup-air@cf390573ff4fe0f198f35df3a642b1409328d859
+      - uses: posit-dev/setup-air@482cb5912394878ab5a63b75db0f9d19cc6df5ba
 
-      - name: Check
+      - name: Check Air formatting
         run: air format . --check
+
+      - name: Check Jarl static lints
+        uses: etiennebacher/setup-jarl@eabf7e572f2991d165059007531b9bbe2987e39c
+
+      - name: Check Panache formatting and lints
+        run: |
+          pipx install panache-cli
+          export PATH="$HOME/.local/bin:$PATH"
+          panache format --check .
+          panache lint .
