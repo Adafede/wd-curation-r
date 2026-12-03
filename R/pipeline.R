@@ -15,6 +15,8 @@
 #' @param endpoint Character(1). Primary Wikidata SPARQL endpoint URL.
 #' @param fallback_endpoint Character(1) or `NULL`. Fallback SPARQL endpoint.
 #' @param match_mode Character(1). `"key"` (default) or `"pair"`.
+#' @param conflict_policy Character(1). `"report"` (default) or `"exclude"`.
+#'   Passed to [plan_curation()].
 #' @param batch_size Optional integer(1) maximum rows per QuickStatements file.
 #' @param timeout Numeric(1). HTTP timeout in seconds (default `600`).
 #' @param max_retries Integer(1). Maximum HTTP attempts per request
@@ -69,6 +71,7 @@ curate_database <- function(
   endpoint = "https://query.wikidata.org/sparql",
   fallback_endpoint = "https://qlever.dev/api/wikidata",
   match_mode = c("key", "pair"),
+  conflict_policy = c("report", "exclude"),
   batch_size = NULL,
   timeout = 600,
   max_retries = 3L,
@@ -81,6 +84,7 @@ curate_database <- function(
 ) {
   spec <- wd_database_spec(database)
   match_mode <- match.arg(match_mode)
+  conflict_policy <- match.arg(conflict_policy)
   .assert_scalar_lgl(write, "write")
   if (!is.null(cache_dir)) {
     .assert_scalar_chr(cache_dir, "cache_dir")
@@ -139,7 +143,8 @@ curate_database <- function(
     wd_claims = wd_claims,
     wd_structures = wd_structures,
     database = spec$database,
-    match_mode = match_mode
+    match_mode = match_mode,
+    conflict_policy = conflict_policy
   )
 
   plan$written <- if (isTRUE(write)) {
@@ -158,13 +163,17 @@ curate_database <- function(
 
 .parse_cli_flags <- function(args, default_database = NULL) {
   opts <- list(
-    database = default_database,
+    databases = character(),
+    default_database = default_database,
+    database_specified = FALSE,
+    all = FALSE,
     source = NULL,
     qs_out = NULL,
     ranks_out = NULL,
     conflicts_out = NULL,
     endpoint = "https://query.wikidata.org/sparql",
     match_mode = "key",
+    conflict_policy = "report",
     batch_size = NULL,
     cache_dir = NULL,
     refresh = FALSE,
@@ -178,12 +187,15 @@ curate_database <- function(
       opts$help <- TRUE
     } else if (identical(arg, "--list-databases")) {
       opts$list_databases <- TRUE
+    } else if (identical(arg, "--all")) {
+      opts$all <- TRUE
     } else if (identical(arg, "--dry-run")) {
       opts$dry_run <- TRUE
     } else if (identical(arg, "--refresh")) {
       opts$refresh <- TRUE
     } else if (startsWith(arg, "--database=")) {
-      opts$database <- sub("^--database=", "", arg)
+      opts$databases <- c(opts$databases, sub("^--database=", "", arg))
+      opts$database_specified <- TRUE
     } else if (startsWith(arg, "--source=")) {
       opts$source <- sub("^--source=", "", arg)
     } else if (startsWith(arg, "--qs-out=")) {
@@ -196,6 +208,8 @@ curate_database <- function(
       opts$endpoint <- sub("^--endpoint=", "", arg)
     } else if (startsWith(arg, "--match-mode=")) {
       opts$match_mode <- sub("^--match-mode=", "", arg)
+    } else if (startsWith(arg, "--conflict-policy=")) {
+      opts$conflict_policy <- sub("^--conflict-policy=", "", arg)
     } else if (startsWith(arg, "--cache-dir=")) {
       opts$cache_dir <- sub("^--cache-dir=", "", arg)
     } else if (startsWith(arg, "--batch-size=")) {
@@ -211,20 +225,50 @@ curate_database <- function(
   opts
 }
 
+.resolve_cli_databases <- function(opts) {
+  if (isTRUE(opts$all) && isTRUE(opts$database_specified)) {
+    stop("Cannot combine `--all` with `--database=`.", call. = FALSE)
+  }
+  if (isTRUE(opts$all)) {
+    return(wd_database_registry()$database)
+  }
+  if (length(opts$databases) > 0L) {
+    split_dbs <- unlist(strsplit(opts$databases, ",", fixed = TRUE))
+    trimmed <- trimws(split_dbs)
+    trimmed <- trimmed[nzchar(trimmed)]
+    if (length(trimmed) == 0L) {
+      stop("`--database=` must specify at least one database.", call. = FALSE)
+    }
+    return(unique(trimmed))
+  }
+  if (!is.null(opts$default_database)) {
+    return(opts$default_database)
+  }
+  stop(
+    paste0(
+      "`--database=<name>` or `--all` is required when no default database ",
+      "is set."
+    ),
+    call. = FALSE
+  )
+}
+
 #' CLI Entrypoint for Wikidata Chemical Curation Scripts
 #'
-#' Parses command-line flags and runs [curate_database()] (or lists supported
-#' databases / prints CLI usage).
+#' Parses command-line flags and runs [curate_database()] for one or more
+#' databases (or lists supported databases / prints CLI usage).
 #'
 #' @param args Character vector of CLI arguments (default
 #'   `commandArgs(trailingOnly = TRUE)`).
 #' @param default_database Optional character(1) database key used when
-#'   `--database=` is omitted.
+#'   `--database=` and `--all` are omitted.
 #' @param fetcher Optional fetch function passed to [curate_database()] for
 #'   testing.
 #'
-#' @return Invisibly returns the `"wd_curation_plan"` object, or the registry
-#'   `data.frame` / help lines for `--list-databases` and `--help`.
+#' @return Invisibly returns the `"wd_curation_plan"` object for a single
+#'   database, a `list(plans = ..., summary = ...)` when running multiple
+#'   databases or `--all`, or the registry `data.frame` / help lines for
+#'   `--list-databases` and `--help`.
 #' @export
 #'
 #' @examples
@@ -241,21 +285,27 @@ run_curation_cli <- function(
 
   if (isTRUE(opts$help)) {
     usage <- c(
-      "Usage: Rscript wd_add_<db>_ids.R [options]",
+      "Usage: Rscript wd_curate.R [options]",
+      "       Rscript wd_add_<db>_ids.R [options]",
       "Options:",
-      "  --database=<name>       Supported database key",
-      "  --source=<path|url>     Override external source file or URL",
-      "  --qs-out=<path>         Output CSV path for QuickStatements",
-      "  --ranks-out=<path>      Output file path for Ranker deprecations",
-      "  --conflicts-out=<path>  Output CSV path for detected conflicts",
-      "  --endpoint=<url>        Primary SPARQL endpoint URL",
-      "  --match-mode=<key|pair> Reconciliation mode (default: key)",
-      "  --batch-size=<int>      Split QuickStatements CSV every N rows",
-      "  --cache-dir=<dir>       Cache downloaded upstream sources in <dir>",
-      "  --refresh               Re-download cached upstream sources",
-      "  --dry-run               Plan without writing output files",
-      "  --list-databases        Show supported databases and exit",
-      "  --help, -h              Show this help message and exit"
+      "  --database=<name[,name2]> Supported database key(s)",
+      "  --all                     Run all supported databases in sequence",
+      "  --source=<path|url>       Override external source file or URL",
+      "  --qs-out=<path>           Output CSV path for QuickStatements",
+      "  --ranks-out=<path>        Output file path for Ranker deprecations",
+      "  --conflicts-out=<path>    Output CSV path for detected conflicts",
+      "  --endpoint=<url>          Primary SPARQL endpoint URL",
+      "  --match-mode=<key|pair>   Reconciliation mode (default: key)",
+      paste0(
+        "  --conflict-policy=<mode>  Conflict handling: report or exclude ",
+        "(default: report)"
+      ),
+      "  --batch-size=<int>        Split QuickStatements CSV every N rows",
+      "  --cache-dir=<dir>         Cache downloaded upstream sources in <dir>",
+      "  --refresh                 Re-download cached upstream sources",
+      "  --dry-run                 Plan without writing output files",
+      "  --list-databases          Show supported databases and exit",
+      "  --help, -h                Show this help message and exit"
     )
     cat(paste(usage, collapse = "\n"), "\n", sep = "")
     return(invisible(usage))
@@ -274,25 +324,93 @@ run_curation_cli <- function(
     return(invisible(reg))
   }
 
-  if (is.null(opts$database)) {
+  databases <- .resolve_cli_databases(opts)
+  if (length(databases) == 1L) {
+    return(curate_database(
+      database = databases[1L],
+      source_path = opts$source,
+      qs_path = opts$qs_out,
+      ranks_path = opts$ranks_out,
+      conflicts_path = opts$conflicts_out,
+      endpoint = opts$endpoint,
+      match_mode = opts$match_mode,
+      conflict_policy = opts$conflict_policy,
+      batch_size = opts$batch_size,
+      write = !isTRUE(opts$dry_run),
+      fetcher = fetcher,
+      cache_dir = opts$cache_dir,
+      refresh = opts$refresh
+    ))
+  }
+
+  has_single_overrides <- !is.null(opts$source) ||
+    !is.null(opts$qs_out) ||
+    !is.null(opts$ranks_out) ||
+    !is.null(opts$conflicts_out)
+  if (has_single_overrides) {
     stop(
-      "`--database=<name>` is required when no default database is set.",
+      paste0(
+        "Single-database overrides (--source, --qs-out, --ranks-out, ",
+        "--conflicts-out) cannot be used with multiple databases."
+      ),
       call. = FALSE
     )
   }
 
-  curate_database(
-    database = opts$database,
-    source_path = opts$source,
-    qs_path = opts$qs_out,
-    ranks_path = opts$ranks_out,
-    conflicts_path = opts$conflicts_out,
-    endpoint = opts$endpoint,
-    match_mode = opts$match_mode,
-    batch_size = opts$batch_size,
-    write = !isTRUE(opts$dry_run),
-    fetcher = fetcher,
-    cache_dir = opts$cache_dir,
-    refresh = opts$refresh
+  plans <- vector("list", length(databases))
+  names(plans) <- databases
+  for (db in databases) {
+    plans[[db]] <- curate_database(
+      database = db,
+      endpoint = opts$endpoint,
+      match_mode = opts$match_mode,
+      conflict_policy = opts$conflict_policy,
+      batch_size = opts$batch_size,
+      write = !isTRUE(opts$dry_run),
+      fetcher = fetcher,
+      cache_dir = opts$cache_dir,
+      refresh = opts$refresh
+    )
+  }
+
+  summary_dt <- data.table::rbindlist(
+    lapply(plans, function(p) {
+      .make_dt(
+        database = p$database,
+        property = p$property,
+        n_external_valid = as.integer(p$summary$n_external_valid),
+        n_wd_claims = as.integer(p$summary$n_wd_claims),
+        n_unreferenced_claims = as.integer(p$summary$n_unreferenced_claims),
+        n_additions = as.integer(p$summary$n_additions),
+        n_deprecations = as.integer(p$summary$n_deprecations),
+        n_conflicts = as.integer(p$summary$n_conflicts)
+      )
+    }),
+    use.names = TRUE
   )
+
+  header <- sprintf(
+    "%-12s %-7s %10s %10s %12s %10s %12s %10s",
+    "database",
+    "prop",
+    "ext_valid",
+    "wd_claims",
+    "unreferenced",
+    "additions",
+    "deprecations",
+    "conflicts"
+  )
+  rows <- sprintf(
+    "%-12s %-7s %10d %10d %12d %10d %12d %10d",
+    summary_dt[["database"]],
+    summary_dt[["property"]],
+    summary_dt[["n_external_valid"]],
+    summary_dt[["n_wd_claims"]],
+    summary_dt[["n_unreferenced_claims"]],
+    summary_dt[["n_additions"]],
+    summary_dt[["n_deprecations"]],
+    summary_dt[["n_conflicts"]]
+  )
+  cat(paste(c(header, rows), collapse = "\n"), "\n", sep = "")
+  invisible(list(plans = plans, summary = summary_dt))
 }
