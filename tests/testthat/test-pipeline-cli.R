@@ -252,12 +252,20 @@ test_that("curate_database and CLI support cache, exclude, and --all", {
   )
   close(gz)
 
+  counts <- new.env(parent = emptyenv())
+  counts$p235 <- 0L
+  counts$p234 <- 0L
+  counts$claims <- 0L
+
   mock_all <- function(url, destfile, ...) {
     if (grepl("statement_key", url, fixed = TRUE)) {
+      counts$claims <- counts$claims + 1L
       writeLines("structure,external_id,key,statement,statement_key", destfile)
     } else if (grepl("P234", url, fixed = TRUE)) {
+      counts$p234 <- counts$p234 + 1L
       writeLines(c("structure,key", "Q37129,InChI=1S/CH4/h1H4"), destfile)
     } else if (grepl("P235", url, fixed = TRUE)) {
+      counts$p235 <- counts$p235 + 1L
       writeLines(
         c("structure,key", "Q18216,BSYNRYMUTXBXSQ-UHFFFAOYSA-N"),
         destfile
@@ -318,6 +326,11 @@ test_that("curate_database and CLI support cache, exclude, and --all", {
     "database\\s+prop"
   )
   expect_equal(nrow(all_res$summary), 9L)
+  expect_identical(counts$p235, 1L)
+  expect_identical(counts$p234, 1L)
+  expect_identical(counts$claims, 9L)
+  expect_true(all(all_res$summary$status == "ok"))
+  expect_true(all(is.na(all_res$summary$error)))
   expect_true(all(all_res$summary$n_additions == 1L))
   expect_true(file.exists(file.path(cache_d, "npatlas.tsv")))
 
@@ -354,4 +367,280 @@ test_that("curate_database and CLI support cache, exclude, and --all", {
     ),
     "missing required column"
   )
+})
+
+test_that("curate_database accepts pre-fetched wd_claims and wd_structures", {
+  src <- tempfile(fileext = ".tsv")
+  on.exit(unlink(src), add = TRUE)
+  writeLines(
+    c("npaid\tcompound_inchikey", "NPA021207\tBSYNRYMUTXBXSQ-UHFFFAOYSA-N"),
+    src
+  )
+
+  claims_df <- data.frame(
+    structure = character(),
+    external_id = character(),
+    key = character(),
+    statement_key = character(),
+    stringsAsFactors = FALSE
+  )
+  structs_df <- data.frame(
+    structure = "Q18216",
+    key = "BSYNRYMUTXBXSQ-UHFFFAOYSA-N",
+    stringsAsFactors = FALSE
+  )
+
+  no_sparql_fetch <- function(...) {
+    stop("unexpected SPARQL call", call. = FALSE)
+  }
+
+  plan <- curate_database(
+    database = "npatlas",
+    source_path = src,
+    write = FALSE,
+    fetcher = no_sparql_fetch,
+    wd_claims = claims_df,
+    wd_structures = structs_df
+  )
+  expect_s3_class(plan, "wd_curation_plan")
+  expect_identical(plan$summary$n_additions, 1L)
+  expect_identical(plan$additions$qid, "Q18216")
+
+  expect_error(
+    curate_database(
+      database = "npatlas",
+      source_path = src,
+      write = FALSE,
+      wd_claims = data.frame(structure = "Q18216"),
+      wd_structures = structs_df
+    ),
+    "missing required column"
+  )
+})
+
+test_that("CLI --out-dir= and --write-conflicts manage multi-DB outputs", {
+  work <- tempfile("wd_outdir_")
+  dir.create(work, recursive = TRUE)
+  on.exit(unlink(work, recursive = TRUE), add = TRUE)
+
+  mock_out <- function(url, destfile, ...) {
+    if (grepl("statement_key", url, fixed = TRUE)) {
+      writeLines(
+        c(
+          "structure,external_id,key,statement,statement_key",
+          paste0(
+            "http://www.wikidata.org/entity/Q99,OLD_1,",
+            "RYYVLZVUVIJVGH-UHFFFAOYSA-N,stmt1,ZKHQWZAMYRWXGA-KQYNXXCUSA-N"
+          )
+        ),
+        destfile
+      )
+    } else if (grepl("P235", url, fixed = TRUE)) {
+      writeLines(
+        c("structure,key", "Q18216,BSYNRYMUTXBXSQ-UHFFFAOYSA-N"),
+        destfile
+      )
+    } else if (grepl("npatlas", url, fixed = TRUE)) {
+      writeLines(
+        c("npaid\tcompound_inchikey", "NPA021207\tBSYNRYMUTXBXSQ-UHFFFAOYSA-N"),
+        destfile
+      )
+    } else if (grepl("swisslipids", url, fixed = TRUE)) {
+      writeLines(
+        c(
+          "Lipid ID\tInChI key (pH7.3)",
+          "SLM:000000001\tInChIKey=BSYNRYMUTXBXSQ-UHFFFAOYSA-N"
+        ),
+        destfile
+      )
+    }
+    list(status_code = 200L, headers = list(), path = destfile)
+  }
+
+  out_with <- file.path(work, "with_conflicts")
+  res_with <- expect_output(
+    run_curation_cli(
+      args = c(
+        "--database=npatlas,swisslipids",
+        paste0("--out-dir=", out_with),
+        "--write-conflicts"
+      ),
+      fetcher = mock_out
+    ),
+    "database\\s+prop"
+  )
+  expect_true(file.exists(file.path(out_with, "npatlas", "npatlas_ids.csv")))
+  expect_true(file.exists(file.path(out_with, "npatlas", "npatlas_ranks.csv")))
+  expect_true(
+    file.exists(file.path(out_with, "npatlas", "npatlas_conflicts.csv"))
+  )
+  expect_true(
+    file.exists(file.path(out_with, "swisslipids", "swisslipids_ids.csv"))
+  )
+  expect_true(
+    file.exists(file.path(out_with, "swisslipids", "swisslipids_ranks.csv"))
+  )
+  expect_true(
+    file.exists(
+      file.path(out_with, "swisslipids", "swisslipids_conflicts.csv")
+    )
+  )
+  expect_identical(res_with$summary$status, c("ok", "ok"))
+
+  out_without <- file.path(work, "without_conflicts")
+  expect_output(
+    run_curation_cli(
+      args = c(
+        "--database=npatlas,swisslipids",
+        paste0("--out-dir=", out_without)
+      ),
+      fetcher = mock_out
+    ),
+    "database\\s+prop"
+  )
+  expect_true(
+    file.exists(file.path(out_without, "npatlas", "npatlas_ids.csv"))
+  )
+  expect_true(
+    file.exists(file.path(out_without, "npatlas", "npatlas_ranks.csv"))
+  )
+  expect_false(
+    file.exists(file.path(out_without, "npatlas", "npatlas_conflicts.csv"))
+  )
+
+  single_src <- file.path(work, "npa.tsv")
+  writeLines(
+    c("npaid\tcompound_inchikey", "NPA021207\tBSYNRYMUTXBXSQ-UHFFFAOYSA-N"),
+    single_src
+  )
+  out_single <- file.path(work, "single")
+  single_plan <- run_curation_cli(
+    args = c(
+      "--database=npatlas",
+      paste0("--source=", single_src),
+      paste0("--out-dir=", out_single),
+      "--write-conflicts"
+    ),
+    fetcher = mock_out
+  )
+  expect_s3_class(single_plan, "wd_curation_plan")
+  expect_true(
+    file.exists(file.path(out_single, "npatlas", "npatlas_ids.csv"))
+  )
+  expect_true(
+    file.exists(file.path(out_single, "npatlas", "npatlas_ranks.csv"))
+  )
+  expect_true(
+    file.exists(file.path(out_single, "npatlas", "npatlas_conflicts.csv"))
+  )
+
+  dry_wc <- run_curation_cli(
+    args = c(
+      "--database=npatlas",
+      paste0("--source=", single_src),
+      "--write-conflicts",
+      "--dry-run"
+    ),
+    fetcher = mock_out
+  )
+  expect_identical(dry_wc$written$conflicts, character())
+
+  expect_error(
+    run_curation_cli(
+      args = c("--database=npatlas,swisslipids", "--out-dir=", "--dry-run"),
+      fetcher = mock_out
+    ),
+    "must not be empty"
+  )
+})
+
+test_that("CLI --continue-on-error isolates per-DB failures in multi-DB runs", {
+  counts <- new.env(parent = emptyenv())
+  counts$p235 <- 0L
+
+  mock_fail <- function(url, destfile, ...) {
+    if (grepl("statement_key", url, fixed = TRUE)) {
+      writeLines("structure,external_id,key,statement,statement_key", destfile)
+    } else if (grepl("P235", url, fixed = TRUE)) {
+      counts$p235 <- counts$p235 + 1L
+      writeLines(
+        c("structure,key", "Q18216,BSYNRYMUTXBXSQ-UHFFFAOYSA-N"),
+        destfile
+      )
+    } else if (grepl("drugbank", url, fixed = TRUE)) {
+      stop("simulated upstream outage", call. = FALSE)
+    } else if (grepl("npatlas", url, fixed = TRUE)) {
+      writeLines(
+        c("npaid\tcompound_inchikey", "NPA021207\tBSYNRYMUTXBXSQ-UHFFFAOYSA-N"),
+        destfile
+      )
+    } else if (grepl("swisslipids", url, fixed = TRUE)) {
+      writeLines(
+        c(
+          "Lipid ID\tInChI key (pH7.3)",
+          "SLM:000000001\tInChIKey=BSYNRYMUTXBXSQ-UHFFFAOYSA-N"
+        ),
+        destfile
+      )
+    }
+    list(status_code = 200L, headers = list(), path = destfile)
+  }
+
+  expect_error(
+    run_curation_cli(
+      args = c(
+        "--database=npatlas,drugbank,swisslipids",
+        "--dry-run",
+        "--endpoint=https://example.org/sparql"
+      ),
+      fetcher = mock_fail
+    ),
+    "simulated upstream outage"
+  )
+
+  counts$p235 <- 0L
+  res <- expect_output(
+    run_curation_cli(
+      args = c(
+        "--database=npatlas,drugbank,swisslipids",
+        "--dry-run",
+        "--continue-on-error",
+        "--endpoint=https://example.org/sparql"
+      ),
+      fetcher = mock_fail
+    ),
+    "Errors:"
+  )
+  expect_identical(counts$p235, 1L)
+  expect_identical(
+    res$summary$database,
+    c("npatlas", "drugbank", "swisslipids")
+  )
+  expect_identical(res$summary$status, c("ok", "error", "ok"))
+  expect_identical(res$summary$property, c("P7746", "P715", "P8691"))
+  expect_true(is.na(res$summary$error[1L]) && is.na(res$summary$error[3L]))
+  expect_true(
+    grepl("simulated upstream outage", res$summary$error[2L], fixed = TRUE)
+  )
+  expect_true(is.na(res$summary$n_additions[2L]))
+  expect_identical(names(res$plans), c("npatlas", "swisslipids"))
+  expect_true(
+    all(vapply(res$plans, inherits, logical(1L), "wd_curation_plan"))
+  )
+
+  unknown_res <- expect_output(
+    run_curation_cli(
+      args = c(
+        "--database=npatlas,bogus_db",
+        "--dry-run",
+        "--continue-on-error",
+        "--endpoint=https://example.org/sparql"
+      ),
+      fetcher = mock_fail
+    ),
+    "bogus_db"
+  )
+  expect_identical(unknown_res$summary$status, c("ok", "error"))
+  expect_true(is.na(unknown_res$summary$property[2L]))
+  expect_identical(names(unknown_res$plans), "npatlas")
 })

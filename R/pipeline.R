@@ -32,6 +32,12 @@
 #'   upstream source dumps across runs (default `NULL`, disabled).
 #' @param refresh Logical(1). Re-download cached upstream files even when
 #'   already present in `cache_dir` (default `FALSE`).
+#' @param wd_claims Optional pre-fetched claims `data.frame` or `data.table`
+#'   (columns `structure`, `external_id`, `key`, `statement_key`) bypassing
+#'   [build_claims_sparql()] when non-`NULL`.
+#' @param wd_structures Optional pre-fetched structures `data.frame` or
+#'   `data.table` (columns `structure`, `key`) bypassing
+#'   [build_structures_sparql()] when non-`NULL`.
 #'
 #' @return A `"wd_curation_plan"` object with an additional `written` element
 #'   listing any generated output file paths.
@@ -80,7 +86,9 @@ curate_database <- function(
   write = TRUE,
   fetcher = NULL,
   cache_dir = NULL,
-  refresh = FALSE
+  refresh = FALSE,
+  wd_claims = NULL,
+  wd_structures = NULL
 ) {
   spec <- wd_database_spec(database)
   match_mode <- match.arg(match_mode)
@@ -98,26 +106,38 @@ curate_database <- function(
     ranks_path <- spec$default_ranks_path
   }
 
-  wd_claims <- query_sparql(
-    sparql_query = build_claims_sparql(spec$database),
-    endpoint = endpoint,
-    fallback_endpoint = fallback_endpoint,
-    timeout = timeout,
-    max_retries = max_retries,
-    backoff_base = backoff_base,
-    min_delay = min_delay,
-    fetcher = fetcher
-  )
-  wd_structures <- query_sparql(
-    sparql_query = build_structures_sparql(spec$match_type),
-    endpoint = endpoint,
-    fallback_endpoint = fallback_endpoint,
-    timeout = timeout,
-    max_retries = max_retries,
-    backoff_base = backoff_base,
-    min_delay = min_delay,
-    fetcher = fetcher
-  )
+  if (is.null(wd_claims)) {
+    wd_claims <- query_sparql(
+      sparql_query = build_claims_sparql(spec$database),
+      endpoint = endpoint,
+      fallback_endpoint = fallback_endpoint,
+      timeout = timeout,
+      max_retries = max_retries,
+      backoff_base = backoff_base,
+      min_delay = min_delay,
+      fetcher = fetcher
+    )
+  } else {
+    .assert_data_frame_cols(
+      wd_claims,
+      c("structure", "external_id", "key", "statement_key"),
+      "wd_claims"
+    )
+  }
+
+  if (is.null(wd_structures)) {
+    wd_structures <- query_sparql(
+      sparql_query = build_structures_sparql(spec$match_type),
+      endpoint = endpoint,
+      fallback_endpoint = fallback_endpoint,
+      timeout = timeout,
+      max_retries = max_retries,
+      backoff_base = backoff_base,
+      min_delay = min_delay,
+      fetcher = fetcher
+    )
+  }
+  .assert_data_frame_cols(wd_structures, c("structure", "key"), "wd_structures")
 
   struct_keys <- as.character(wd_structures[["key"]])
 
@@ -167,6 +187,9 @@ curate_database <- function(
     qs_out = NULL,
     ranks_out = NULL,
     conflicts_out = NULL,
+    out_dir = NULL,
+    write_conflicts = FALSE,
+    continue_on_error = FALSE,
     endpoint = "https://query.wikidata.org/sparql",
     match_mode = "key",
     conflict_policy = "report",
@@ -189,6 +212,10 @@ curate_database <- function(
       opts$dry_run <- TRUE
     } else if (identical(arg, "--refresh")) {
       opts$refresh <- TRUE
+    } else if (identical(arg, "--write-conflicts")) {
+      opts$write_conflicts <- TRUE
+    } else if (identical(arg, "--continue-on-error")) {
+      opts$continue_on_error <- TRUE
     } else if (startsWith(arg, "--database=")) {
       opts$databases <- c(opts$databases, sub("^--database=", "", arg))
       opts$database_specified <- TRUE
@@ -200,6 +227,8 @@ curate_database <- function(
       opts$ranks_out <- sub("^--ranks-out=", "", arg)
     } else if (startsWith(arg, "--conflicts-out=")) {
       opts$conflicts_out <- sub("^--conflicts-out=", "", arg)
+    } else if (startsWith(arg, "--out-dir=")) {
+      opts$out_dir <- sub("^--out-dir=", "", arg)
     } else if (startsWith(arg, "--endpoint=")) {
       opts$endpoint <- sub("^--endpoint=", "", arg)
     } else if (startsWith(arg, "--match-mode=")) {
@@ -249,6 +278,84 @@ curate_database <- function(
   )
 }
 
+.resolve_db_output_paths <- function(
+  db,
+  out_dir = NULL,
+  write_conflicts = FALSE,
+  qs_out = NULL,
+  ranks_out = NULL,
+  conflicts_out = NULL
+) {
+  if (!is.null(out_dir)) {
+    .assert_scalar_chr(out_dir, "out_dir")
+    base_dir <- file.path(out_dir, db)
+    default_qs <- file.path(base_dir, paste0(db, "_ids.csv"))
+    default_ranks <- file.path(base_dir, paste0(db, "_ranks.csv"))
+    default_conflicts <- file.path(base_dir, paste0(db, "_conflicts.csv"))
+  } else {
+    default_qs <- NULL
+    default_ranks <- NULL
+    default_conflicts <- file.path("data", db, paste0(db, "_conflicts.csv"))
+  }
+
+  qs_path <- if (!is.null(qs_out)) qs_out else default_qs
+  ranks_path <- if (!is.null(ranks_out)) ranks_out else default_ranks
+  conflicts_path <- if (!is.null(conflicts_out)) {
+    conflicts_out
+  } else if (isTRUE(write_conflicts)) {
+    default_conflicts
+  } else {
+    NULL
+  }
+
+  list(
+    qs_path = qs_path,
+    ranks_path = ranks_path,
+    conflicts_path = conflicts_path
+  )
+}
+
+.format_batch_summary <- function(summary_dt) {
+  fmt_int <- function(x) ifelse(is.na(x), "-", as.character(x))
+  fmt_chr <- function(x) ifelse(is.na(x), "-", x)
+
+  header <- sprintf(
+    "%-12s %-7s %-6s %10s %10s %12s %10s %12s %10s",
+    "database",
+    "prop",
+    "status",
+    "ext_valid",
+    "wd_claims",
+    "unreferenced",
+    "additions",
+    "deprecations",
+    "conflicts"
+  )
+  rows <- sprintf(
+    "%-12s %-7s %-6s %10s %10s %12s %10s %12s %10s",
+    summary_dt[["database"]],
+    fmt_chr(summary_dt[["property"]]),
+    summary_dt[["status"]],
+    fmt_int(summary_dt[["n_external_valid"]]),
+    fmt_int(summary_dt[["n_wd_claims"]]),
+    fmt_int(summary_dt[["n_unreferenced_claims"]]),
+    fmt_int(summary_dt[["n_additions"]]),
+    fmt_int(summary_dt[["n_deprecations"]]),
+    fmt_int(summary_dt[["n_conflicts"]])
+  )
+  lines <- c(header, rows)
+  err_mask <- summary_dt[["status"]] == "error"
+  if (any(err_mask)) {
+    err_dt <- summary_dt[err_mask]
+    lines <- c(
+      lines,
+      "Errors:",
+      sprintf("  - %s: %s", err_dt[["database"]], err_dt[["error"]])
+    )
+  }
+  lines
+}
+
 #' CLI Entrypoint for Wikidata Chemical Curation Scripts
 #'
 #' Parses command-line flags and runs [curate_database()] for one or more
@@ -263,8 +370,9 @@ curate_database <- function(
 #'
 #' @return Invisibly returns the `"wd_curation_plan"` object for a single
 #'   database, a `list(plans = ..., summary = ...)` when running multiple
-#'   databases or `--all`, or the registry `data.frame` / help lines for
-#'   `--list-databases` and `--help`.
+#'   databases or `--all` (where `plans` contains non-failing plans and
+#'   `summary` includes `status` and `error` columns), or the registry
+#'   `data.frame` / help lines for `--list-databases` and `--help`.
 #' @export
 #'
 #' @examples
@@ -290,6 +398,9 @@ run_curation_cli <- function(
       "  --qs-out=<path>           Output CSV path for QuickStatements",
       "  --ranks-out=<path>        Output file path for Ranker deprecations",
       "  --conflicts-out=<path>    Output CSV path for detected conflicts",
+      "  --out-dir=<dir>           Write per-DB outputs under <dir>/<db>/",
+      "  --write-conflicts         Write per-DB conflict CSVs",
+      "  --continue-on-error       Isolate per-DB failures in multi-DB runs",
       "  --endpoint=<url>          Primary SPARQL endpoint URL",
       "  --match-mode=<key|pair>   Reconciliation mode (default: key)",
       paste0(
@@ -322,12 +433,21 @@ run_curation_cli <- function(
 
   databases <- .resolve_cli_databases(opts)
   if (length(databases) == 1L) {
+    spec <- wd_database_spec(databases[1L])
+    paths <- .resolve_db_output_paths(
+      db = spec$database,
+      out_dir = opts$out_dir,
+      write_conflicts = opts$write_conflicts,
+      qs_out = opts$qs_out,
+      ranks_out = opts$ranks_out,
+      conflicts_out = opts$conflicts_out
+    )
     return(curate_database(
-      database = databases[1L],
+      database = spec$database,
       source_path = opts$source,
-      qs_path = opts$qs_out,
-      ranks_path = opts$ranks_out,
-      conflicts_path = opts$conflicts_out,
+      qs_path = paths$qs_path,
+      ranks_path = paths$ranks_path,
+      conflicts_path = paths$conflicts_path,
       endpoint = opts$endpoint,
       match_mode = opts$match_mode,
       conflict_policy = opts$conflict_policy,
@@ -353,11 +473,32 @@ run_curation_cli <- function(
     )
   }
 
-  plans <- vector("list", length(databases))
-  names(plans) <- databases
-  for (db in databases) {
-    plans[[db]] <- curate_database(
-      database = db,
+  if (!is.null(opts$out_dir)) {
+    .assert_scalar_chr(opts$out_dir, "out_dir")
+  }
+
+  reg <- wd_database_registry()
+  struct_cache <- new.env(parent = emptyenv())
+  run_one_db <- function(db, cache_env) {
+    spec <- wd_database_spec(db)
+    mt <- spec$match_type
+    if (!exists(mt, envir = cache_env, inherits = FALSE)) {
+      cache_env[[mt]] <- query_sparql(
+        sparql_query = build_structures_sparql(mt),
+        endpoint = opts$endpoint,
+        fetcher = fetcher
+      )
+    }
+    paths <- .resolve_db_output_paths(
+      db = spec$database,
+      out_dir = opts$out_dir,
+      write_conflicts = opts$write_conflicts
+    )
+    curate_database(
+      database = spec$database,
+      qs_path = paths$qs_path,
+      ranks_path = paths$ranks_path,
+      conflicts_path = paths$conflicts_path,
       endpoint = opts$endpoint,
       match_mode = opts$match_mode,
       conflict_policy = opts$conflict_policy,
@@ -365,48 +506,58 @@ run_curation_cli <- function(
       write = !isTRUE(opts$dry_run),
       fetcher = fetcher,
       cache_dir = opts$cache_dir,
-      refresh = opts$refresh
+      refresh = opts$refresh,
+      wd_structures = cache_env[[mt]]
     )
   }
 
-  summary_dt <- data.table::rbindlist(
-    lapply(plans, function(p) {
-      .make_dt(
-        database = p$database,
-        property = p$property,
-        n_external_valid = as.integer(p$summary$n_external_valid),
-        n_wd_claims = as.integer(p$summary$n_wd_claims),
-        n_unreferenced_claims = as.integer(p$summary$n_unreferenced_claims),
-        n_additions = as.integer(p$summary$n_additions),
-        n_deprecations = as.integer(p$summary$n_deprecations),
-        n_conflicts = as.integer(p$summary$n_conflicts)
-      )
-    }),
-    use.names = TRUE
-  )
+  plans <- list()
+  summary_rows <- vector("list", length(databases))
+  for (i in seq_along(databases)) {
+    db <- databases[i]
+    res <- if (isTRUE(opts$continue_on_error)) {
+      tryCatch(run_one_db(db, struct_cache), error = function(e) e)
+    } else {
+      run_one_db(db, struct_cache)
+    }
 
-  header <- sprintf(
-    "%-12s %-7s %10s %10s %12s %10s %12s %10s",
-    "database",
-    "prop",
-    "ext_valid",
-    "wd_claims",
-    "unreferenced",
-    "additions",
-    "deprecations",
-    "conflicts"
-  )
-  rows <- sprintf(
-    "%-12s %-7s %10d %10d %12d %10d %12d %10d",
-    summary_dt[["database"]],
-    summary_dt[["property"]],
-    summary_dt[["n_external_valid"]],
-    summary_dt[["n_wd_claims"]],
-    summary_dt[["n_unreferenced_claims"]],
-    summary_dt[["n_additions"]],
-    summary_dt[["n_deprecations"]],
-    summary_dt[["n_conflicts"]]
-  )
-  cat(paste(c(header, rows), collapse = "\n"), "\n", sep = "")
+    if (inherits(res, "error")) {
+      prop_idx <- match(tolower(trimws(db)), reg$database)
+      prop_val <- if (!is.na(prop_idx)) {
+        reg$property[prop_idx]
+      } else {
+        NA_character_
+      }
+      summary_rows[[i]] <- .make_dt(
+        database = db,
+        property = prop_val,
+        status = "error",
+        n_external_valid = NA_integer_,
+        n_wd_claims = NA_integer_,
+        n_unreferenced_claims = NA_integer_,
+        n_additions = NA_integer_,
+        n_deprecations = NA_integer_,
+        n_conflicts = NA_integer_,
+        error = conditionMessage(res)
+      )
+    } else {
+      plans[[res$database]] <- res
+      summary_rows[[i]] <- .make_dt(
+        database = res$database,
+        property = res$property,
+        status = "ok",
+        n_external_valid = as.integer(res$summary$n_external_valid),
+        n_wd_claims = as.integer(res$summary$n_wd_claims),
+        n_unreferenced_claims = as.integer(res$summary$n_unreferenced_claims),
+        n_additions = as.integer(res$summary$n_additions),
+        n_deprecations = as.integer(res$summary$n_deprecations),
+        n_conflicts = as.integer(res$summary$n_conflicts),
+        error = NA_character_
+      )
+    }
+  }
+
+  summary_dt <- data.table::rbindlist(summary_rows, use.names = TRUE)
+  cat(paste(.format_batch_summary(summary_dt), collapse = "\n"), "\n", sep = "")
   invisible(list(plans = plans, summary = summary_dt))
 }
