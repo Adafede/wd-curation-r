@@ -14,17 +14,17 @@ additions, Ranker deprecation commands, and conflict reports.
 
 ## Supported Databases
 
-| Database | Wikidata Property | Structure Key | Source Format |
-| :--- | :--- | :--- | :--- |
-| `chebi` | `P683` | InChI (`P234`) | `chebi_tsv_gz` |
-| `drugbank` | `P715` | InChIKey (`P235`) | `drugbank_csv` |
-| `dsstox` | `P3117` | InChIKey (`P235`) | `zip_xlsx` |
-| `hmdb` | `P2057` | InChIKey (`P235`) | `zip_sdf` |
-| `npatlas` | `P7746` | InChIKey (`P235`) | `npatlas_tsv` |
-| `pubchem` | `P662` | InChIKey (`P235`) | `qlever_pubchem` |
-| `surechembl` | `P2877` | InChIKey (`P235`) | `parquet` |
-| `swisslipids` | `P8691` | InChIKey (`P235`) | `swisslipids_tsv` |
-| `unii` | `P652` | InChIKey (`P235`) | `zip_tsv` |
+  | Database | Wikidata Property | Structure Key | Source Format |
+  | :--- | :--- | :--- | :--- |
+  | `chebi` | `P683` | InChI (`P234`) | `chebi_tsv_gz` |
+  | `drugbank` | `P715` | InChIKey (`P235`) | `drugbank_csv` |
+  | `dsstox` | `P3117` | InChIKey (`P235`) | `zip_xlsx` |
+  | `hmdb` | `P2057` | InChIKey (`P235`) | `zip_sdf` |
+  | `npatlas` | `P7746` | InChIKey (`P235`) | `npatlas_tsv` |
+  | `pubchem` | `P662` | InChIKey (`P235`) | `qlever_pubchem` |
+  | `surechembl` | `P2877` | InChIKey (`P235`) | `parquet` |
+  | `swisslipids` | `P8691` | InChIKey (`P235`) | `swisslipids_tsv` |
+  | `unii` | `P652` | InChIKey (`P235`) | `zip_tsv` |
 
 ## R API
 
@@ -83,7 +83,9 @@ desc_path <- if (file.exists("DESCRIPTION")) {
 grateful::cite_packages(
   output = "table",
   out.dir = getwd(),
-  path = desc_path
+  omit = c("grateful", "wdCurationR"),
+  cite.tidyverse = FALSE,
+  desc.path = desc_path
 ) |>
   knitr::kable()
 ```
