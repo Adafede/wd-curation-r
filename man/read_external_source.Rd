@@ -15,7 +15,9 @@ read_external_source(
   max_retries = 3L,
   backoff_base = 1,
   min_delay = 0,
-  fetcher = NULL
+  fetcher = NULL,
+  cache_dir = NULL,
+  refresh = FALSE
 )
 }
 \arguments{
@@ -42,6 +44,12 @@ QLever PubChem or SureChEMBL Parquet queries.}
 (default \code{0}).}
 
 \item{fetcher}{Optional fetch function for testing.}
+
+\item{cache_dir}{Optional character(1) directory path for caching downloaded
+upstream source dumps across runs (default \code{NULL}, disabled).}
+
+\item{refresh}{Logical(1). Re-download cached upstream files even when
+already present in \code{cache_dir} (default \code{FALSE}).}
 }
 \value{
 A \code{data.table} with character columns \code{id} and \code{key}.

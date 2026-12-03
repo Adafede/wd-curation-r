@@ -26,6 +26,10 @@
 #'   (default `TRUE`).
 #' @param fetcher Optional fetch function passed to [query_sparql()] and
 #'   [read_external_source()] for offline testing.
+#' @param cache_dir Optional character(1) directory path for caching downloaded
+#'   upstream source dumps across runs (default `NULL`, disabled).
+#' @param refresh Logical(1). Re-download cached upstream files even when
+#'   already present in `cache_dir` (default `FALSE`).
 #'
 #' @return A `"wd_curation_plan"` object with an additional `written` element
 #'   listing any generated output file paths.
@@ -71,11 +75,17 @@ curate_database <- function(
   backoff_base = 1,
   min_delay = 0,
   write = TRUE,
-  fetcher = NULL
+  fetcher = NULL,
+  cache_dir = NULL,
+  refresh = FALSE
 ) {
   spec <- wd_database_spec(database)
   match_mode <- match.arg(match_mode)
   .assert_scalar_lgl(write, "write")
+  if (!is.null(cache_dir)) {
+    .assert_scalar_chr(cache_dir, "cache_dir")
+  }
+  .assert_scalar_lgl(refresh, "refresh")
 
   if (is.null(qs_path)) {
     qs_path <- spec$default_qs_path
@@ -119,7 +129,9 @@ curate_database <- function(
     max_retries = max_retries,
     backoff_base = backoff_base,
     min_delay = min_delay,
-    fetcher = fetcher
+    fetcher = fetcher,
+    cache_dir = cache_dir,
+    refresh = refresh
   )
 
   plan <- plan_curation(
@@ -154,6 +166,8 @@ curate_database <- function(
     endpoint = "https://query.wikidata.org/sparql",
     match_mode = "key",
     batch_size = NULL,
+    cache_dir = NULL,
+    refresh = FALSE,
     dry_run = FALSE,
     list_databases = FALSE,
     help = FALSE
@@ -166,6 +180,8 @@ curate_database <- function(
       opts$list_databases <- TRUE
     } else if (identical(arg, "--dry-run")) {
       opts$dry_run <- TRUE
+    } else if (identical(arg, "--refresh")) {
+      opts$refresh <- TRUE
     } else if (startsWith(arg, "--database=")) {
       opts$database <- sub("^--database=", "", arg)
     } else if (startsWith(arg, "--source=")) {
@@ -180,6 +196,8 @@ curate_database <- function(
       opts$endpoint <- sub("^--endpoint=", "", arg)
     } else if (startsWith(arg, "--match-mode=")) {
       opts$match_mode <- sub("^--match-mode=", "", arg)
+    } else if (startsWith(arg, "--cache-dir=")) {
+      opts$cache_dir <- sub("^--cache-dir=", "", arg)
     } else if (startsWith(arg, "--batch-size=")) {
       raw_bs <- trimws(sub("^--batch-size=", "", arg))
       if (!grepl("^[1-9][0-9]*$", raw_bs, perl = TRUE)) {
@@ -233,6 +251,8 @@ run_curation_cli <- function(
       "  --endpoint=<url>        Primary SPARQL endpoint URL",
       "  --match-mode=<key|pair> Reconciliation mode (default: key)",
       "  --batch-size=<int>      Split QuickStatements CSV every N rows",
+      "  --cache-dir=<dir>       Cache downloaded upstream sources in <dir>",
+      "  --refresh               Re-download cached upstream sources",
       "  --dry-run               Plan without writing output files",
       "  --list-databases        Show supported databases and exit",
       "  --help, -h              Show this help message and exit"
@@ -271,6 +291,8 @@ run_curation_cli <- function(
     match_mode = opts$match_mode,
     batch_size = opts$batch_size,
     write = !isTRUE(opts$dry_run),
-    fetcher = fetcher
+    fetcher = fetcher,
+    cache_dir = opts$cache_dir,
+    refresh = opts$refresh
   )
 }

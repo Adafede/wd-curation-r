@@ -256,13 +256,7 @@ format_ranker <- function(deprecations, database, reason_qid = "Q25895909") {
   list(valid = valid_dt, invalid = invalid_dt)
 }
 
-.detect_conflicts <- function(
-  additions,
-  deprecations,
-  claims,
-  valid_claims,
-  spec
-) {
+.detect_conflicts <- function(additions, deprecations, claims, spec) {
   empty_conflicts <- .make_dt(
     qid = character(),
     property = character(),
@@ -279,26 +273,18 @@ format_ranker <- function(deprecations, database, reason_qid = "Q25895909") {
       existing_id = claims[["external_id"]]
     ))
     if (nrow(deprecations) > 0L) {
-      dep_sig <- paste(
-        deprecations[["qid"]],
-        deprecations[["external_id"]],
-        sep = "\r"
-      )
-      claim_sig <- paste(
-        claim_pairs[["qid"]],
-        claim_pairs[["existing_id"]],
-        sep = "\r"
-      )
-      claim_pairs <- claim_pairs[!(claim_sig %in% dep_sig)]
+      claim_pairs <- claim_pairs[
+        !deprecations,
+        on = c(qid = "qid", existing_id = "external_id")
+      ]
     }
     if (nrow(claim_pairs) > 0L) {
-      joined <- merge(
+      joined <- claim_pairs[
         additions,
-        claim_pairs,
-        by = "qid",
-        all = FALSE,
+        on = "qid",
+        nomatch = NULL,
         allow.cartesian = TRUE
-      )
+      ]
       diff_rows <- joined[joined[["id"]] != joined[["existing_id"]]]
       if (nrow(diff_rows) > 0L) {
         parts[[length(parts) + 1L]] <- .make_dt(
@@ -314,10 +300,14 @@ format_ranker <- function(deprecations, database, reason_qid = "Q25895909") {
   }
 
   if (nrow(additions) > 0L) {
-    key_counts <- unique(additions[, c("qid", "key")])
+    key_counts <- unique(additions[, c("qid", "key"), with = FALSE])
     dup_keys <- unique(key_counts[["key"]][duplicated(key_counts[["key"]])])
     if (length(dup_keys) > 0L) {
-      ambig <- additions[additions[["key"]] %in% dup_keys]
+      ambig <- additions[
+        .make_dt(key = dup_keys),
+        on = "key",
+        nomatch = NULL
+      ]
       parts[[length(parts) + 1L]] <- .make_dt(
         qid = ambig[["qid"]],
         property = spec$property,
@@ -350,6 +340,126 @@ format_ranker <- function(deprecations, database, reason_qid = "Q25895909") {
     na.last = TRUE
   )
   out
+}
+
+.classify_claims <- function(claims, spec) {
+  has_stmt_key <- !is.na(claims[["statement_key"]]) &
+    nzchar(claims[["statement_key"]])
+  n_unreferenced_claims <- sum(!has_stmt_key)
+  empty_claims <- claims[0L]
+
+  if (nrow(claims) == 0L || !any(has_stmt_key)) {
+    return(list(
+      valid_claims = empty_claims,
+      deprecated_claims = empty_claims,
+      n_unreferenced_claims = n_unreferenced_claims
+    ))
+  }
+
+  ref_claims <- claims[has_stmt_key]
+  struct_keys <- unique(claims[, c("structure", "key"), with = FALSE])
+  valid_idx <- ref_claims[
+    struct_keys,
+    on = c(structure = "structure", statement_key = "key"),
+    which = TRUE,
+    nomatch = NULL
+  ]
+  valid_claims <- if (length(valid_idx) > 0L) {
+    ref_claims[sort(unique(valid_idx))]
+  } else {
+    empty_claims
+  }
+
+  if (nrow(valid_claims) > 0L) {
+    valid_keys <- unique(
+      valid_claims[,
+        c("structure", "external_id", "statement_key"),
+        with = FALSE
+      ]
+    )
+    deprecated_claims <- ref_claims[
+      !valid_keys,
+      on = c("structure", "external_id", "statement_key")
+    ]
+  } else {
+    deprecated_claims <- ref_claims
+  }
+
+  if (isTRUE(spec$filter_mapping_type) && nrow(deprecated_claims) > 0L) {
+    mt <- deprecated_claims[["mapping_type"]]
+    mt_ok <- is.na(mt) | !nzchar(mt) | mt == "Q39893449"
+    deprecated_claims <- deprecated_claims[mt_ok]
+  }
+
+  list(
+    valid_claims = valid_claims,
+    deprecated_claims = deprecated_claims,
+    n_unreferenced_claims = n_unreferenced_claims
+  )
+}
+
+.compute_additions <- function(ext_valid, valid_claims, structs, match_mode) {
+  empty_additions <- .make_dt(
+    qid = character(),
+    id = character(),
+    key = character()
+  )
+  if (nrow(ext_valid) == 0L || nrow(structs) == 0L) {
+    return(empty_additions)
+  }
+
+  if (nrow(valid_claims) == 0L) {
+    cand <- ext_valid
+  } else if (identical(match_mode, "key")) {
+    vc_keys <- unique(valid_claims[, "key", with = FALSE])
+    cand <- ext_valid[!vc_keys, on = "key"]
+  } else {
+    vc_pairs <- unique(valid_claims[, c("external_id", "key"), with = FALSE])
+    cand <- ext_valid[!vc_pairs, on = c(id = "external_id", key = "key")]
+  }
+
+  if (nrow(cand) == 0L) {
+    return(empty_additions)
+  }
+
+  joined <- structs[
+    cand,
+    on = "key",
+    nomatch = NULL,
+    allow.cartesian = TRUE
+  ]
+  if (nrow(joined) == 0L) {
+    return(empty_additions)
+  }
+
+  data.table::setnames(joined, "structure", "qid")
+  data.table::setcolorder(joined, c("qid", "id", "key"))
+  data.table::setorderv(joined, c("qid", "id", "key"))
+  joined
+}
+
+.compute_deprecations <- function(deprecated_claims) {
+  empty_deprecations <- data.table::data.table(
+    qid = character(),
+    external_id = character()
+  )
+  if (nrow(deprecated_claims) == 0L) {
+    return(empty_deprecations)
+  }
+
+  dep_ok <- !is.na(deprecated_claims[["external_id"]]) &
+    nzchar(trimws(deprecated_claims[["external_id"]])) &
+    !.has_unsafe_qs_chars(deprecated_claims[["external_id"]])
+  if (!any(dep_ok)) {
+    return(empty_deprecations)
+  }
+
+  deprecations <- unique(data.table::data.table(
+    qid = deprecated_claims[["structure"]][dep_ok],
+    external_id = deprecated_claims[["external_id"]][dep_ok]
+  ))
+  data.table::setorderv(deprecations, c("qid", "external_id"))
+  deprecations
 }
 
 #' Plan Wikidata Chemical Identifier Additions, Deprecations, and Conflicts
@@ -401,99 +511,18 @@ plan_curation <- function(
   claims <- .normalize_claims(wd_claims, spec)
   structs <- .normalize_structures(wd_structures, spec)
 
-  has_stmt_key <- !is.na(claims[["statement_key"]]) &
-    nzchar(claims[["statement_key"]])
-  struct_key_pairs <- paste(
-    claims[["structure"]],
-    claims[["key"]],
-    sep = "\r"
+  classified <- .classify_claims(claims, spec)
+  additions <- .compute_additions(
+    ext_valid = ext_valid,
+    valid_claims = classified$valid_claims,
+    structs = structs,
+    match_mode = match_mode
   )
-  stmt_key_pairs <- paste(
-    claims[["structure"]],
-    claims[["statement_key"]],
-    sep = "\r"
-  )
-  valid_mask <- has_stmt_key & (stmt_key_pairs %in% struct_key_pairs)
-  valid_claims <- claims[valid_mask]
-
-  valid_sig <- paste(
-    valid_claims[["structure"]],
-    valid_claims[["external_id"]],
-    valid_claims[["statement_key"]],
-    sep = "\r"
-  )
-  all_sig <- paste(
-    claims[["structure"]],
-    claims[["external_id"]],
-    claims[["statement_key"]],
-    sep = "\r"
-  )
-  dep_mask <- !(all_sig %in% valid_sig) & has_stmt_key
-  if (isTRUE(spec$filter_mapping_type)) {
-    mt <- claims[["mapping_type"]]
-    mt_ok <- is.na(mt) | !nzchar(mt) | mt == "Q39893449"
-    dep_mask <- dep_mask & mt_ok
-  }
-  deprecated_claims <- claims[dep_mask]
-
-  additions <- .make_dt(
-    qid = character(),
-    id = character(),
-    key = character()
-  )
-  if (nrow(ext_valid) > 0L && nrow(structs) > 0L) {
-    if (identical(match_mode, "key")) {
-      cand <- ext_valid[!(ext_valid[["key"]] %in% valid_claims[["key"]])]
-    } else {
-      vc_pair <- paste(
-        valid_claims[["external_id"]],
-        valid_claims[["key"]],
-        sep = "\r"
-      )
-      ext_pair <- paste(ext_valid[["id"]], ext_valid[["key"]], sep = "\r")
-      cand <- ext_valid[!(ext_pair %in% vc_pair)]
-    }
-    if (nrow(cand) > 0L) {
-      joined <- merge(
-        cand,
-        structs,
-        by = "key",
-        all = FALSE,
-        allow.cartesian = TRUE
-      )
-      if (nrow(joined) > 0L) {
-        additions <- unique(.make_dt(
-          qid = joined[["structure"]],
-          id = joined[["id"]],
-          key = joined[["key"]]
-        ))
-        data.table::setorderv(additions, c("qid", "id", "key"))
-      }
-    }
-  }
-
-  deprecations <- data.table::data.table(
-    qid = character(),
-    external_id = character()
-  )
-  if (nrow(deprecated_claims) > 0L) {
-    dep_ok <- !is.na(deprecated_claims[["external_id"]]) &
-      nzchar(trimws(deprecated_claims[["external_id"]])) &
-      !.has_unsafe_qs_chars(deprecated_claims[["external_id"]])
-    if (any(dep_ok)) {
-      deprecations <- unique(data.table::data.table(
-        qid = deprecated_claims[["structure"]][dep_ok],
-        external_id = deprecated_claims[["external_id"]][dep_ok]
-      ))
-      data.table::setorderv(deprecations, c("qid", "external_id"))
-    }
-  }
-
+  deprecations <- .compute_deprecations(classified$deprecated_claims)
   conflicts <- .detect_conflicts(
     additions = additions,
     deprecations = deprecations,
     claims = claims,
-    valid_claims = valid_claims,
     spec = spec
   )
   qs <- format_quickstatements(additions, database)
