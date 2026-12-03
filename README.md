@@ -1,86 +1,80 @@
-
-
 <!-- README.md is generated from README.qmd. Please edit that file -->
 
 # wdCurationR
 
-Reconciles external chemical identifier databases against Wikidata
-chemical items and generates [QuickStatements
-3.0](https://qs-dev.toolforge.org/) CSV additions, Ranker deprecation
-commands, and conflict reports.
+Reconciles external chemical identifier databases against Wikidata chemical
+items and generates [QuickStatements 3.0](https://qs-dev.toolforge.org/) CSV
+additions, Ranker deprecation commands, and conflict reports.
 
 ## Supported Databases
 
-| Database      | Wikidata Property | Structure Key     | Source Format     |
-|:--------------|:------------------|:------------------|:------------------|
-| `chebi`       | `P683`            | InChI (`P234`)    | `chebi_tsv_gz`    |
-| `drugbank`    | `P715`            | InChIKey (`P235`) | `drugbank_csv`    |
-| `dsstox`      | `P3117`           | InChIKey (`P235`) | `zip_xlsx`        |
-| `hmdb`        | `P2057`           | InChIKey (`P235`) | `zip_sdf`         |
-| `npatlas`     | `P7746`           | InChIKey (`P235`) | `npatlas_tsv`     |
-| `pubchem`     | `P662`            | InChIKey (`P235`) | `qlever_pubchem`  |
-| `surechembl`  | `P2877`           | InChIKey (`P235`) | `parquet`         |
-| `swisslipids` | `P8691`           | InChIKey (`P235`) | `swisslipids_tsv` |
-| `unii`        | `P652`            | InChIKey (`P235`) | `zip_tsv`         |
+  | Database        | Wikidata Property   | Structure Key       | Source Format       |
+  | :-------------- | :------------------ | :------------------ | :------------------ |
+  | `chebi`         | `P683`              | InChI (`P234`)      | `chebi_tsv_gz`      |
+  | `drugbank`      | `P715`              | InChIKey (`P235`)   | `drugbank_csv`      |
+  | `dsstox`        | `P3117`             | InChIKey (`P235`)   | `zip_xlsx`          |
+  | `hmdb`          | `P2057`             | InChIKey (`P235`)   | `zip_sdf`           |
+  | `npatlas`       | `P7746`             | InChIKey (`P235`)   | `npatlas_tsv`       |
+  | `pubchem`       | `P662`              | InChIKey (`P235`)   | `qlever_pubchem`    |
+  | `surechembl`    | `P2877`             | InChIKey (`P235`)   | `parquet`           |
+  | `swisslipids`   | `P8691`             | InChIKey (`P235`)   | `swisslipids_tsv`   |
+  | `unii`          | `P652`              | InChIKey (`P235`)   | `zip_tsv`           |
 
 ## R API
 
-- `wd_database_registry()`, `wd_database_spec()`: Declarative
-  configuration registry for all supported databases.
+- `wd_database_registry()`, `wd_database_spec()`: Declarative configuration
+  registry for all supported databases.
 - `validate_qid()`, `validate_inchikey()`, `validate_inchi()`,
-  `validate_external_id()`, `strip_wikidata_prefix()`: Identifier and
-  structure key validators.
-- `build_claims_sparql()`, `build_structures_sparql()`,
-  `query_sparql()`, `fetch_pubchem_qlever()`: SPARQL builders and
-  resilient HTTP client with CSV/TSV fallback, exponential backoff, and
-  QLever fallback.
-- `read_external_source()`, `parse_sdf_records()`, `download_source()`:
-  Source loaders normalized to `(id, key)`.
+  `validate_external_id()`, `strip_wikidata_prefix()`: Identifier and structure
+  key validators.
+- `build_claims_sparql()`, `build_structures_sparql()`, `query_sparql()`,
+  `fetch_pubchem_qlever()`: SPARQL builders and resilient HTTP client with
+  CSV/TSV fallback, exponential backoff, and QLever fallback.
+- `read_external_source()`, `parse_sdf_records()`, `download_source()`: Source
+  loaders normalized to `(id, key)`.
 - `plan_curation()`, `format_quickstatements()`, `format_ranker()`,
-  `write_curation_outputs()`: Offline reconciliation, conflict
-  reporting, and batched QuickStatements 3.0 / Ranker writers.
-- `curate_database()`, `run_curation_cli()`: End-to-end orchestration
-  and CLI entrypoint.
+  `write_curation_outputs()`: Offline reconciliation, conflict reporting, and
+  batched QuickStatements 3.0 / Ranker writers.
+- `curate_database()`, `run_curation_cli()`: End-to-end orchestration and CLI
+  entrypoint.
 
 ## CLI Scripts
 
 Each wrapper under `inst/scripts/wd_add_<db>_ids.R` delegates to
 `wdCurationR::run_curation_cli()`:
 
-``` sh
+```sh
 Rscript inst/scripts/wd_add_pubchem_ids.R --help
 Rscript inst/scripts/wd_add_hmdb_ids.R --dry-run --conflicts-out=data/hmdb/conflicts.csv
 Rscript inst/scripts/wd_add_dsstox_ids.R --batch-size=10000
 ```
 
-Supported flags: `--database=<name>`, `--source=<path|url>`,
-`--qs-out=<path>`, `--ranks-out=<path>`, `--conflicts-out=<path>`,
-`--endpoint=<url>`, `--match-mode=<key|pair>`, `--batch-size=<int>`,
-`--dry-run`, `--list-databases`, `--help`.
+Supported flags: `--database=<name>`, `--source=<path|url>`, `--qs-out=<path>`,
+`--ranks-out=<path>`, `--conflicts-out=<path>`, `--endpoint=<url>`,
+`--match-mode=<key|pair>`, `--batch-size=<int>`, `--dry-run`,
+`--list-databases`, `--help`.
 
 ## Output Formats
 
-- **Additions** (`<db>_ids.csv`): QuickStatements 3.0 CSV with columns
-  `qid`, `<property>`, optional `qal4390` (`Q39893449` for ChEBI),
-  `S11797` (`Q203250` for ChEBI, `Q21445422` otherwise), and `s234` /
-  `s235`.
+- **Additions** (`<db>_ids.csv`): QuickStatements 3.0 CSV with columns `qid`,
+  `<property>`, optional `qal4390` (`Q39893449` for ChEBI), `S11797` (`Q203250`
+  for ChEBI, `Q21445422` otherwise), and `s234` / `s235`.
 - **Deprecations** (`<db>_ranks.csv`): Headerless Ranker lines
   `QID|P*|"ID"|R-|P2241|Q25895909`.
 
 ## Additional software credits
 
-| Package | Version | Citation |
-|:---|:---|:---|
-| base | 4.6.2 | R Core Team (2026) |
-| curl | 8.1.0 | Ooms (2026) |
-| data.table | 1.18.6.1 | Barrett et al. (2026) |
-| DBI | 1.3.0 | R Special Interest Group on Databases (R-SIG-DB) et al. (2026) |
-| duckdb | 2.0.0 | Mühleisen and Raasveldt (2026) |
-| knitr | 1.52 | Xie (2014); Xie (2015); Xie (2026) |
-| rmarkdown | 2.32 | Xie et al. (2018); Xie et al. (2020); Allaire et al. (2026) |
-| testthat | 3.3.2 | Wickham (2011) |
-| tidyverse | 2.0.0 | Wickham et al. (2019) |
-| wdCurationR | 0.0.1 | Rutz (2026) |
+  | Package    | Version  | Citation                                                       |
+  | :---       | :---     | :---                                                           |
+  | base       | 4.6.2    | R Core Team (2026)                                             |
+  | curl       | 8.1.0    | Ooms (2026)                                                    |
+  | data.table | 1.18.6.1 | Barrett et al. (2026)                                          |
+  | DBI        | 1.3.0    | R Special Interest Group on Databases (R-SIG-DB) et al. (2026) |
+  | duckdb     | 2.0.0    | Mühleisen and Raasveldt (2026)                                 |
+  | knitr      | 1.52     | Xie (2014); Xie (2015); Xie (2026)                             |
+  | readxl     | 1.6.0    | Wickham and Bryan (2026)                                       |
+  | rmarkdown  | 2.32     | Xie et al. (2018); Xie et al. (2020); Allaire et al. (2026)    |
+  | testthat   | 3.3.2    | Wickham (2011)                                                 |
 
 <div id="refs" class="references csl-bib-body hanging-indent">
 
@@ -133,14 +127,6 @@ Kirill Müller. 2026. *DBI: R Database Interface*.
 
 </div>
 
-<div id="ref-wdCurationR" class="csl-entry">
-
-Rutz, Adriano. 2026. *<span class="nocase">wdCurationR</span>: Curate
-Wikidata Chemical Identifiers*.
-<https://github.com/Adafede/wd-curation-r>.
-
-</div>
-
 <div id="ref-testthat" class="csl-entry">
 
 Wickham, Hadley. 2011. “<span class="nocase">testthat</span>: Get
@@ -149,11 +135,11 @@ Started with Testing.” *The R Journal* 3: 5–10.
 
 </div>
 
-<div id="ref-tidyverse" class="csl-entry">
+<div id="ref-readxl" class="csl-entry">
 
-Wickham, Hadley, Mara Averick, Jennifer Bryan, et al. 2019. “Welcome to
-the <span class="nocase">tidyverse</span>.” *Journal of Open Source
-Software* 4 (43): 1686. <https://doi.org/10.21105/joss.01686>.
+Wickham, Hadley, and Jennifer Bryan. 2026.
+*<span class="nocase">readxl</span>: Read Excel Files*.
+<https://doi.org/10.32614/CRAN.package.readxl>.
 
 </div>
 
