@@ -39,23 +39,27 @@ additions, Ranker deprecation commands, and conflict reports.
   exclusion (`conflict_policy`), compact plan summaries, and batched
   QuickStatements 3.0 / Ranker writers.
 - `curate_database()`, `run_curation_cli()`: End-to-end orchestration and CLI
-  entrypoint.
+  entrypoint with optional `wd_claims`/`wd_structures` caching across multi-DB
+  runs.
 
 ## CLI Scripts
 
 Use `inst/scripts/wd_curate.R` (single database, comma-separated list, or
-`--all`) or any per-database wrapper under `inst/scripts/wd_add_<db>_ids.R`,
-which all delegate to `wdCurationR::run_curation_cli()`:
+`--all`, reusing Wikidata structure queries once per `match_type`) or any
+per-database wrapper under `inst/scripts/wd_add_<db>_ids.R`, which all delegate
+to `wdCurationR::run_curation_cli()`:
 
 ```sh
 Rscript inst/scripts/wd_curate.R --help
 Rscript inst/scripts/wd_curate.R --all --dry-run --cache-dir=cache
+Rscript inst/scripts/wd_curate.R --all --out-dir=data --write-conflicts --continue-on-error
 Rscript inst/scripts/wd_add_hmdb_ids.R --dry-run --conflicts-out=data/hmdb/conflicts.csv
 Rscript inst/scripts/wd_add_dsstox_ids.R --batch-size=10000 --conflict-policy=exclude
 ```
 
 Supported flags: `--database=<name[,name2]>`, `--all`, `--source=<path|url>`,
 `--qs-out=<path>`, `--ranks-out=<path>`, `--conflicts-out=<path>`,
+`--out-dir=<dir>`, `--write-conflicts`, `--continue-on-error`,
 `--endpoint=<url>`, `--match-mode=<key|pair>`,
 `--conflict-policy=<report|exclude>`, `--batch-size=<int>`, `--cache-dir=<dir>`,
 `--refresh`, `--dry-run`, `--list-databases`, `--help`.

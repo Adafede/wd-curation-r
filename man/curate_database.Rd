@@ -22,7 +22,9 @@ curate_database(
   write = TRUE,
   fetcher = NULL,
   cache_dir = NULL,
-  refresh = FALSE
+  refresh = FALSE,
+  wd_claims = NULL,
+  wd_structures = NULL
 )
 }
 \arguments{
@@ -71,6 +73,14 @@ upstream source dumps across runs (default \code{NULL}, disabled).}
 
 \item{refresh}{Logical(1). Re-download cached upstream files even when
 already present in \code{cache_dir} (default \code{FALSE}).}
+
+\item{wd_claims}{Optional pre-fetched claims \code{data.frame} or \code{data.table}
+(columns \code{structure}, \code{external_id}, \code{key}, \code{statement_key}) bypassing
+\code{\link[=build_claims_sparql]{build_claims_sparql()}} when non-\code{NULL}.}
+
+\item{wd_structures}{Optional pre-fetched structures \code{data.frame} or
+\code{data.table} (columns \code{structure}, \code{key}) bypassing
+\code{\link[=build_structures_sparql]{build_structures_sparql()}} when non-\code{NULL}.}
 }
 \value{
 A \code{"wd_curation_plan"} object with an additional \code{written} element

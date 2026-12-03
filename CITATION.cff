@@ -1,0 +1,36 @@
+# ------------------------------------------------
+# CITATION.cff file created with {cffr} R package
+# See also: https://docs.ropensci.org/cffr/
+# ------------------------------------------------
+ 
+cff-version: 1.2.0
+message: 'To cite package "wdCurationR" in publications use:'
+type: software
+license: AGPL-3.0-or-later
+title: 'wdCurationR: Curate Wikidata Chemical Identifiers'
+version: 0.1.0
+abstract: Reconciles external chemical identifier databases (ChEBI, DrugBank, DSSTox,
+  HMDB, NP Atlas, PubChem, SureChEMBL, SwissLipids, and UNII) against Wikidata chemical
+  items using SPARQL queries, identifier validation, conflict detection, QuickStatements
+  3.0 CSV generation, and Ranker deprecation commands.
+authors:
+- family-names: Rutz
+  given-names: Adriano
+  email: rutz@imsb.biol.ethz.ch
+  orcid: https://orcid.org/0000-0003-0443-9902
+repository-code: https://github.com/Adafede/wd-curation-r
+url: https://github.com/Adafede/wd-curation-r
+date-released: '2026-12-03'
+contact:
+- family-names: Rutz
+  given-names: Adriano
+  email: rutz@imsb.biol.ethz.ch
+  orcid: https://orcid.org/0000-0003-0443-9902
+keywords:
+- wikidata
+- cheminformatics
+- chemical-identifiers
+- sparql
+- quickstatements
+- r
+
