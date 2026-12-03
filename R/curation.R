@@ -477,10 +477,15 @@ format_ranker <- function(deprecations, database, reason_qid = "Q25895909") {
 #' @param match_mode Character(1). `"key"` (default) skips additions when any
 #'   valid Wikidata claim exists for the same structure key; `"pair"` skips only
 #'   when the exact `(id, key)` pair is already present.
+#' @param conflict_policy Character(1). `"report"` (default) emits all planned
+#'   additions alongside the `conflicts` table; `"exclude"` withholds additions
+#'   involved in `existing_different_id` or `ambiguous_key_multiple_qids`
+#'   conflicts while still reporting them.
 #'
 #' @return An object of class `"wd_curation_plan"` containing `database`,
-#'   `property`, `additions`, `deprecations`, `quickstatements`, `ranker`,
-#'   `conflicts`, `invalid_external`, and `summary`.
+#'   `property`, `conflict_policy`, `additions`, `deprecations`,
+#'   `quickstatements`, `ranker`, `conflicts`, `invalid_external`, and
+#'   `summary`.
 #' @export
 #'
 #' @examples
@@ -501,10 +506,12 @@ plan_curation <- function(
   wd_claims,
   wd_structures,
   database,
-  match_mode = c("key", "pair")
+  match_mode = c("key", "pair"),
+  conflict_policy = c("report", "exclude")
 ) {
   spec <- wd_database_spec(database)
   match_mode <- match.arg(match_mode)
+  conflict_policy <- match.arg(conflict_policy)
 
   ext_split <- .split_external_validity(external_data, spec)
   ext_valid <- ext_split$valid
@@ -525,12 +532,36 @@ plan_curation <- function(
     claims = claims,
     spec = spec
   )
+
+  n_excluded_additions <- 0L
+  if (
+    identical(conflict_policy, "exclude") &&
+      nrow(additions) > 0L &&
+      nrow(conflicts) > 0L
+  ) {
+    excl_types <- c("existing_different_id", "ambiguous_key_multiple_qids")
+    excl <- unique(conflicts[
+      conflicts[["conflict_type"]] %in% excl_types,
+      c("qid", "external_id", "key"),
+      with = FALSE
+    ])
+    if (nrow(excl) > 0L) {
+      n_before <- nrow(additions)
+      additions <- additions[
+        !excl,
+        on = c(qid = "qid", id = "external_id", key = "key")
+      ]
+      n_excluded_additions <- n_before - nrow(additions)
+    }
+  }
+
   qs <- format_quickstatements(additions, database)
   ranker <- format_ranker(deprecations, database)
 
   out <- list(
     database = spec$database,
     property = spec$property,
+    conflict_policy = conflict_policy,
     additions = additions,
     deprecations = deprecations,
     quickstatements = qs,
@@ -541,14 +572,143 @@ plan_curation <- function(
       n_external_valid = nrow(ext_valid),
       n_external_invalid = nrow(ext_split$invalid),
       n_wd_claims = nrow(claims),
+      n_unreferenced_claims = classified$n_unreferenced_claims,
       n_wd_structures = nrow(structs),
       n_additions = nrow(additions),
+      n_excluded_additions = n_excluded_additions,
       n_deprecations = nrow(deprecations),
       n_conflicts = nrow(conflicts)
     )
   )
   class(out) <- "wd_curation_plan"
   out
+}
+
+.format_curation_plan <- function(x) {
+  s <- x$summary
+  unreferenced <- if (!is.null(s$n_unreferenced_claims)) {
+    s$n_unreferenced_claims
+  } else {
+    0L
+  }
+  excluded <- if (!is.null(s$n_excluded_additions)) {
+    s$n_excluded_additions
+  } else {
+    0L
+  }
+  policy <- if (!is.null(x$conflict_policy)) {
+    x$conflict_policy
+  } else {
+    "report"
+  }
+  add_line <- sprintf(
+    "  Additions       : %s",
+    format(s$n_additions, big.mark = ",")
+  )
+  if (excluded > 0L) {
+    add_line <- paste0(
+      add_line,
+      sprintf(
+        " (%s excluded by conflict_policy)",
+        format(excluded, big.mark = ",")
+      )
+    )
+  }
+  c(
+    sprintf("<wd_curation_plan: %s (%s)>", x$database, x$property),
+    sprintf("  Conflict policy : %s", policy),
+    sprintf(
+      "  External rows   : %s valid, %s invalid",
+      format(s$n_external_valid, big.mark = ","),
+      format(s$n_external_invalid, big.mark = ",")
+    ),
+    sprintf(
+      "  Wikidata claims : %s total (%s unreferenced)",
+      format(s$n_wd_claims, big.mark = ","),
+      format(unreferenced, big.mark = ",")
+    ),
+    sprintf(
+      "  Wikidata items  : %s",
+      format(s$n_wd_structures, big.mark = ",")
+    ),
+    add_line,
+    sprintf(
+      "  Deprecations    : %s",
+      format(s$n_deprecations, big.mark = ",")
+    ),
+    sprintf("  Conflicts       : %s", format(s$n_conflicts, big.mark = ","))
+  )
+}
+
+#' Print a Wikidata Curation Plan
+#'
+#' Displays a compact summary of a `"wd_curation_plan"` object without dumping
+#' full tables.
+#'
+#' @param x A `"wd_curation_plan"` object from [plan_curation()].
+#' @param ... Unused; included for S3 generic compatibility.
+#'
+#' @return Invisibly returns `x`.
+#' @export
+print.wd_curation_plan <- function(x, ...) {
+  cat(paste(.format_curation_plan(x), collapse = "\n"), "\n", sep = "")
+  invisible(x)
+}
+
+#' Summarize a Wikidata Curation Plan
+#'
+#' Computes summary counts and a per-type breakdown of detected conflicts for
+#' a `"wd_curation_plan"` object.
+#'
+#' @param object A `"wd_curation_plan"` object from [plan_curation()].
+#' @param ... Unused; included for S3 generic compatibility.
+#'
+#' @return An object of class `"summary.wd_curation_plan"`.
+#' @export
+summary.wd_curation_plan <- function(object, ...) {
+  breakdown <- list()
+  if (nrow(object$conflicts) > 0L) {
+    tbl <- table(object$conflicts[["conflict_type"]])
+    breakdown <- as.list(as.integer(tbl))
+    names(breakdown) <- names(tbl)
+  }
+  out <- list(
+    database = object$database,
+    property = object$property,
+    conflict_policy = object$conflict_policy,
+    summary = object$summary,
+    conflict_breakdown = breakdown
+  )
+  class(out) <- "summary.wd_curation_plan"
+  out
+}
+
+#' Print a Summary of a Wikidata Curation Plan
+#'
+#' @param x A `"summary.wd_curation_plan"` object from
+#'   [summary.wd_curation_plan()].
+#' @param ... Unused; included for S3 generic compatibility.
+#'
+#' @return Invisibly returns `x`.
+#' @export
+print.summary.wd_curation_plan <- function(x, ...) {
+  lines <- .format_curation_plan(x)
+  if (length(x$conflict_breakdown) > 0L) {
+    bd_lines <- vapply(
+      names(x$conflict_breakdown),
+      function(nm) {
+        sprintf(
+          "    - %s: %s",
+          nm,
+          format(x$conflict_breakdown[[nm]], big.mark = ",")
+        )
+      },
+      character(1L)
+    )
+    lines <- c(lines, "  Conflict breakdown:", bd_lines)
+  }
+  cat(paste(lines, collapse = "\n"), "\n", sep = "")
+  invisible(x)
 }
 
 .write_batched_csv <- function(dt, path, batch_size = NULL) {

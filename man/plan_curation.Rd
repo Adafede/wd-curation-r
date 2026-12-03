@@ -9,7 +9,8 @@ plan_curation(
   wd_claims,
   wd_structures,
   database,
-  match_mode = c("key", "pair")
+  match_mode = c("key", "pair"),
+  conflict_policy = c("report", "exclude")
 )
 }
 \arguments{
@@ -26,11 +27,17 @@ plan_curation(
 \item{match_mode}{Character(1). \code{"key"} (default) skips additions when any
 valid Wikidata claim exists for the same structure key; \code{"pair"} skips only
 when the exact \verb{(id, key)} pair is already present.}
+
+\item{conflict_policy}{Character(1). \code{"report"} (default) emits all planned
+additions alongside the \code{conflicts} table; \code{"exclude"} withholds additions
+involved in \code{existing_different_id} or \code{ambiguous_key_multiple_qids}
+conflicts while still reporting them.}
 }
 \value{
 An object of class \code{"wd_curation_plan"} containing \code{database},
-\code{property}, \code{additions}, \code{deprecations}, \code{quickstatements}, \code{ranker},
-\code{conflicts}, \code{invalid_external}, and \code{summary}.
+\code{property}, \code{conflict_policy}, \code{additions}, \code{deprecations},
+\code{quickstatements}, \code{ranker}, \code{conflicts}, \code{invalid_external}, and
+\code{summary}.
 }
 \description{
 Reconciles an external chemical database table against existing Wikidata

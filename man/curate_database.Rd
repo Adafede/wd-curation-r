@@ -13,6 +13,7 @@ curate_database(
   endpoint = "https://query.wikidata.org/sparql",
   fallback_endpoint = "https://qlever.dev/api/wikidata",
   match_mode = c("key", "pair"),
+  conflict_policy = c("report", "exclude"),
   batch_size = NULL,
   timeout = 600,
   max_retries = 3L,
@@ -43,6 +44,9 @@ defaults to the registry path when \code{NULL}.}
 \item{fallback_endpoint}{Character(1) or \code{NULL}. Fallback SPARQL endpoint.}
 
 \item{match_mode}{Character(1). \code{"key"} (default) or \code{"pair"}.}
+
+\item{conflict_policy}{Character(1). \code{"report"} (default) or \code{"exclude"}.
+Passed to \code{\link[=plan_curation]{plan_curation()}}.}
 
 \item{batch_size}{Optional integer(1) maximum rows per QuickStatements file.}
 

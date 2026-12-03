@@ -15,18 +15,20 @@ run_curation_cli(
 \code{commandArgs(trailingOnly = TRUE)}).}
 
 \item{default_database}{Optional character(1) database key used when
-\verb{--database=} is omitted.}
+\verb{--database=} and \code{--all} are omitted.}
 
 \item{fetcher}{Optional fetch function passed to \code{\link[=curate_database]{curate_database()}} for
 testing.}
 }
 \value{
-Invisibly returns the \code{"wd_curation_plan"} object, or the registry
-\code{data.frame} / help lines for \code{--list-databases} and \code{--help}.
+Invisibly returns the \code{"wd_curation_plan"} object for a single
+database, a \code{list(plans = ..., summary = ...)} when running multiple
+databases or \code{--all}, or the registry \code{data.frame} / help lines for
+\code{--list-databases} and \code{--help}.
 }
 \description{
-Parses command-line flags and runs \code{\link[=curate_database]{curate_database()}} (or lists supported
-databases / prints CLI usage).
+Parses command-line flags and runs \code{\link[=curate_database]{curate_database()}} for one or more
+databases (or lists supported databases / prints CLI usage).
 }
 \examples{
 run_curation_cli(c("--list-databases"))
