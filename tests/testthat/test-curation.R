@@ -280,3 +280,237 @@ test_that("plan_curation handles all remaining databases and regressions", {
     )
   }
 })
+
+test_that("formatters, outputs, unreferenced claims, conflict_policy, and S3", {
+  chebi_empty <- format_quickstatements(
+    data.frame(qid = character(), id = character(), key = character()),
+    "chebi"
+  )
+  expect_identical(
+    names(chebi_empty),
+    c("qid", "P683", "qal4390", "S11797", "s234")
+  )
+  expect_equal(nrow(chebi_empty), 0L)
+
+  expect_error(
+    format_quickstatements(
+      data.frame(qid = "Q42", id = "2244", key = "BADKEY"),
+      "pubchem"
+    ),
+    "Invalid inchikey"
+  )
+  expect_error(
+    format_quickstatements(
+      data.frame(qid = "Q42", id = "15660", key = "BADINCHI"),
+      "chebi"
+    ),
+    "Invalid inchi"
+  )
+  expect_error(
+    format_ranker(
+      data.frame(qid = "BADQID", external_id = "2244"),
+      "pubchem"
+    ),
+    "Invalid Wikidata QID"
+  )
+  expect_error(
+    write_curation_outputs(list()),
+    "wd_curation_plan"
+  )
+
+  k1 <- "BSYNRYMUTXBXSQ-UHFFFAOYSA-N"
+  k2 <- "RYYVLZVUVIJVGH-UHFFFAOYSA-N"
+  k3 <- "ZKHQWZAMYRWXGA-KQYNXXCUSA-N"
+  k4 <- "WQZGKKKJIJFFOK-GASJEMHNSA-N"
+
+  ext <- data.frame(
+    id = c("2244", "2519", "5957"),
+    key = c(k1, k2, k3),
+    stringsAsFactors = FALSE
+  )
+  claims <- data.frame(
+    structure = c("Q10", "Q20", "Q30"),
+    external_id = c("9999", "8888", "7777"),
+    key = c(k1, k2, k4),
+    statement_key = c(k1, NA_character_, ""),
+    stringsAsFactors = FALSE
+  )
+  structs <- data.frame(
+    structure = c("Q10", "Q21", "Q22", "Q40"),
+    key = c(k1, k2, k2, k3),
+    stringsAsFactors = FALSE
+  )
+
+  rep_plan <- plan_curation(
+    ext,
+    claims,
+    structs,
+    "pubchem",
+    match_mode = "pair",
+    conflict_policy = "report"
+  )
+  expect_identical(rep_plan$summary$n_unreferenced_claims, 2L)
+  expect_identical(rep_plan$summary$n_excluded_additions, 0L)
+  expect_identical(rep_plan$additions$qid, c("Q10", "Q21", "Q22", "Q40"))
+
+  exc_plan <- plan_curation(
+    ext,
+    claims,
+    structs,
+    "pubchem",
+    match_mode = "pair",
+    conflict_policy = "exclude"
+  )
+  expect_identical(exc_plan$conflict_policy, "exclude")
+  expect_identical(exc_plan$summary$n_unreferenced_claims, 2L)
+  expect_identical(exc_plan$summary$n_excluded_additions, 3L)
+  expect_identical(exc_plan$additions$qid, "Q40")
+  expect_identical(exc_plan$quickstatements$qid, "Q40")
+  expect_true("existing_different_id" %in% exc_plan$conflicts$conflict_type)
+  expect_true(
+    "ambiguous_key_multiple_qids" %in% exc_plan$conflicts$conflict_type
+  )
+
+  expect_output(
+    do.call("print", list(exc_plan)),
+    "excluded by conflict_policy"
+  )
+  sm <- summary(exc_plan)
+  expect_s3_class(sm, "summary.wd_curation_plan")
+  expect_identical(sm$conflict_breakdown$existing_different_id, 1L)
+  expect_identical(sm$conflict_breakdown$ambiguous_key_multiple_qids, 2L)
+  expect_output(do.call("print", list(sm)), "Conflict breakdown:")
+
+  empty_plan <- plan_curation(
+    data.frame(id = character(), key = character()),
+    data.frame(
+      structure = character(),
+      external_id = character(),
+      key = character(),
+      statement_key = character()
+    ),
+    data.frame(structure = character(), key = character()),
+    "pubchem"
+  )
+  expect_output(do.call("print", list(empty_plan)), "<wd_curation_plan:")
+  empty_sm <- summary(empty_plan)
+  expect_equal(length(empty_sm$conflict_breakdown), 0L)
+  expect_output(do.call("print", list(empty_sm)), "Conflicts\\s+: 0")
+
+  out_dir <- tempfile("wd_skip_")
+  on.exit(unlink(out_dir, recursive = TRUE), add = TRUE)
+  empty_written <- write_curation_outputs(
+    empty_plan,
+    qs_path = file.path(out_dir, "a", "qs.csv"),
+    ranks_path = file.path(out_dir, "b", "ranks.csv"),
+    conflicts_path = file.path(out_dir, "c", "conf.csv")
+  )
+  expect_identical(empty_written$qs, character())
+  expect_identical(empty_written$ranks, character())
+  expect_identical(empty_written$conflicts, character())
+  expect_false(dir.exists(out_dir))
+
+  written_rc <- write_curation_outputs(
+    rep_plan,
+    ranks_path = file.path(out_dir, "r", "ranks.csv"),
+    conflicts_path = file.path(out_dir, "c", "conf.csv")
+  )
+  expect_identical(written_rc$ranks, character())
+  expect_true(file.exists(written_rc$conflicts))
+
+  dep_only_plan <- plan_curation(
+    data.frame(id = character(), key = character()),
+    data.frame(
+      structure = "Q99",
+      external_id = "111",
+      key = k1,
+      statement_key = k2,
+      stringsAsFactors = FALSE
+    ),
+    data.frame(structure = character(), key = character()),
+    "pubchem"
+  )
+  written_r <- write_curation_outputs(
+    dep_only_plan,
+    ranks_path = file.path(out_dir, "r2", "ranks.csv")
+  )
+  expect_true(file.exists(written_r$ranks))
+})
+
+test_that("plan_curation scales to 50k rows and matches naive reference", {
+  old_threads <- data.table::setDTthreads(1L)
+  on.exit(data.table::setDTthreads(old_threads), add = TRUE)
+
+  make_keys <- function(idx) {
+    idx0 <- idx - 1L
+    c1 <- LETTERS[(idx0 %/% 17576L) %% 26L + 1L]
+    c2 <- LETTERS[(idx0 %/% 676L) %% 26L + 1L]
+    c3 <- LETTERS[(idx0 %/% 26L) %% 26L + 1L]
+    c4 <- LETTERS[idx0 %% 26L + 1L]
+    paste0("WD", c1, c2, c3, c4, "AAAAAAAA-UHFFFAOYSA-N")
+  }
+
+  n_items <- 50000L
+  keys <- make_keys(seq_len(n_items))
+  qids <- paste0("Q", seq_len(n_items))
+
+  structs <- data.frame(
+    structure = c(qids, "Q50001"),
+    key = c(keys, keys[40001L]),
+    stringsAsFactors = FALSE
+  )
+  ext <- data.frame(
+    id = as.character(seq_len(n_items)),
+    key = keys,
+    stringsAsFactors = FALSE
+  )
+  claims <- data.frame(
+    structure = qids[1:20000],
+    external_id = c(
+      as.character(1:15000),
+      as.character(90001:92000),
+      as.character(80001:83000)
+    ),
+    key = keys[1:20000],
+    statement_key = c(
+      keys[1:15000],
+      keys[48001:50000],
+      rep("", 3000L)
+    ),
+    stringsAsFactors = FALSE
+  )
+
+  t0 <- proc.time()
+  plan <- plan_curation(ext, claims, structs, "pubchem", match_mode = "key")
+  dt <- proc.time() - t0
+  cpu_time <- unname(dt["user.self"] + dt["sys.self"])
+  expect_lt(cpu_time, 1.0)
+  expect_identical(plan$summary$n_unreferenced_claims, 3000L)
+
+  # Naive composite-string reference verification
+  has_sk <- nzchar(claims$statement_key)
+  sk_pairs <- paste(claims$structure, claims$key, sep = "\r")
+  st_pairs <- paste(claims$structure, claims$statement_key, sep = "\r")
+  ref_valid <- claims[has_sk & (st_pairs %in% sk_pairs), , drop = FALSE]
+
+  ref_dep <- claims[has_sk & !(st_pairs %in% sk_pairs), , drop = FALSE]
+  ref_dep <- ref_dep[order(ref_dep$structure, ref_dep$external_id), ]
+
+  ref_cand <- ext[!(ext$key %in% ref_valid$key), , drop = FALSE]
+  m <- merge(ref_cand, structs, by = "key", all = FALSE)
+  ref_add <- data.frame(
+    qid = m$structure,
+    id = m$id,
+    key = m$key,
+    stringsAsFactors = FALSE
+  )
+  ref_add <- ref_add[order(ref_add$qid, ref_add$id, ref_add$key), ]
+
+  expect_identical(plan$additions$qid, ref_add$qid)
+  expect_identical(plan$additions$id, ref_add$id)
+  expect_identical(plan$additions$key, ref_add$key)
+  expect_identical(plan$deprecations$qid, ref_dep$structure)
+  expect_identical(plan$deprecations$external_id, ref_dep$external_id)
+  expect_true("ambiguous_key_multiple_qids" %in% plan$conflicts$conflict_type)
+  expect_true("deprecated_statement_mismatch" %in% plan$conflicts$conflict_type)
+})

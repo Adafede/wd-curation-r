@@ -107,3 +107,22 @@ test_that("validate_external_id validates all 9 database formats", {
   expect_error(validate_external_id(123, "pubchem"), "character vector")
   expect_error(validate_external_id("1", "nope"), "Unsupported database")
 })
+
+test_that("internal assertion helpers validate logicals and data frames", {
+  expect_error(
+    query_sparql("SELECT * WHERE {}", remove_url = NA),
+    "single non-missing logical"
+  )
+  expect_error(
+    query_sparql("SELECT * WHERE {}", post = "yes"),
+    "single non-missing logical"
+  )
+  expect_error(
+    format_quickstatements(list(qid = "Q1"), "pubchem"),
+    "data.frame or data.table"
+  )
+  expect_error(
+    format_quickstatements(data.frame(qid = "Q1"), "pubchem"),
+    "missing required column"
+  )
+})
