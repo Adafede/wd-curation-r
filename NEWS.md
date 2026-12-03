@@ -22,5 +22,8 @@ identifiers against Wikidata chemical items.
   configurable `conflict_policy` (`"report"` or `"exclude"`), and S3
   `print()`/`summary()` methods for `"wd_curation_plan"` objects.
 - End-to-end orchestration (`curate_database()`, `run_curation_cli()`) with
-  unified multi-database CLI (`inst/scripts/wd_curate.R`, `--database=`,
-  `--all`) alongside per-database wrapper scripts.
+  optional `wd_claims`/`wd_structures` caching (reused per `match_type` across
+  multi-database runs) and unified multi-database CLI
+  (`inst/scripts/wd_curate.R`, `--database=`, `--all`, `--out-dir=`,
+  `--write-conflicts`, `--continue-on-error`) alongside per-database wrapper
+  scripts.

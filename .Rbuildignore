@@ -1,4 +1,6 @@
 ^.*\.Rproj$
+^CITATION\.cff$
+^CONTRIBUTING\.md$
 ^LICENSE$
 ^README\.qmd$
 ^[.]?air[.]toml$

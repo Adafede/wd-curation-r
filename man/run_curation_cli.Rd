@@ -23,8 +23,9 @@ testing.}
 \value{
 Invisibly returns the \code{"wd_curation_plan"} object for a single
 database, a \code{list(plans = ..., summary = ...)} when running multiple
-databases or \code{--all}, or the registry \code{data.frame} / help lines for
-\code{--list-databases} and \code{--help}.
+databases or \code{--all} (where \code{plans} contains non-failing plans and
+\code{summary} includes \code{status} and \code{error} columns), or the registry
+\code{data.frame} / help lines for \code{--list-databases} and \code{--help}.
 }
 \description{
 Parses command-line flags and runs \code{\link[=curate_database]{curate_database()}} for one or more
