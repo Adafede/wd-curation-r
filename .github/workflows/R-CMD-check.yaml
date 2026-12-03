@@ -22,9 +22,25 @@ jobs:
         with:
           use-public-rspm: true
 
+      - name: Check Air formatting
+        uses: posit-dev/setup-air@482cb5912394878ab5a63b75db0f9d19cc6df5ba
+
+      - name: Run Air format check
+        run: air format . --check
+
+      - name: Check Jarl static lints
+        uses: etiennebacher/setup-jarl@eabf7e572f2991d165059007531b9bbe2987e39c
+
+      - name: Check Panache formatting and lints
+        run: |
+          pipx install panache-cli
+          export PATH="$HOME/.local/bin:$PATH"
+          panache format --check .
+          panache lint .
+
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          extra-packages: any::rcmdcheck, any::lintr, any::pkgload
+          extra-packages: any::rcmdcheck, any::lintr, any::pkgload, any::covr, any::spelling
           needs: check
 
       - name: Run R CMD check
@@ -37,10 +53,20 @@ jobs:
         run: |
           testthat::test_local(stop_on_failure = TRUE)
 
-      - name: Run lintr
+      - name: Run lintr and spellcheck
         shell: Rscript {0}
         run: |
           pkgload::load_all(".", quiet = TRUE)
           lints <- lintr::lint_package()
           print(lints)
           stopifnot(length(lints) == 0L)
+          sp <- spelling::spell_check_package(".")
+          print(sp)
+          stopifnot(nrow(sp) == 0L)
+
+      - name: Check package coverage (>= 95%)
+        shell: Rscript {0}
+        run: |
+          cov <- covr::package_coverage()
+          print(cov)
+          stopifnot(covr::percent_coverage(cov) >= 95)

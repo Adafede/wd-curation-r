@@ -31,28 +31,34 @@ additions, Ranker deprecation commands, and conflict reports.
   `fetch_pubchem_qlever()`: SPARQL builders and resilient HTTP client with
   CSV/TSV fallback, exponential backoff, and QLever fallback.
 - `read_external_source()`, `parse_sdf_records()`, `download_source()`: Source
-  loaders normalized to `(id, key)`.
+  loaders normalized to `(id, key)` with streamed SDF parsing and optional local
+  caching (`cache_dir`, `refresh`).
 - `plan_curation()`, `format_quickstatements()`, `format_ranker()`,
-  `write_curation_outputs()`: Offline reconciliation, conflict reporting, and
-  batched QuickStatements 3.0 / Ranker writers.
+  `write_curation_outputs()`, `print.wd_curation_plan()`,
+  `summary.wd_curation_plan()`: Offline reconciliation, conflict reporting or
+  exclusion (`conflict_policy`), compact plan summaries, and batched
+  QuickStatements 3.0 / Ranker writers.
 - `curate_database()`, `run_curation_cli()`: End-to-end orchestration and CLI
   entrypoint.
 
 ## CLI Scripts
 
-Each wrapper under `inst/scripts/wd_add_<db>_ids.R` delegates to
-`wdCurationR::run_curation_cli()`:
+Use `inst/scripts/wd_curate.R` (single database, comma-separated list, or
+`--all`) or any per-database wrapper under `inst/scripts/wd_add_<db>_ids.R`,
+which all delegate to `wdCurationR::run_curation_cli()`:
 
 ```sh
-Rscript inst/scripts/wd_add_pubchem_ids.R --help
+Rscript inst/scripts/wd_curate.R --help
+Rscript inst/scripts/wd_curate.R --all --dry-run --cache-dir=cache
 Rscript inst/scripts/wd_add_hmdb_ids.R --dry-run --conflicts-out=data/hmdb/conflicts.csv
-Rscript inst/scripts/wd_add_dsstox_ids.R --batch-size=10000
+Rscript inst/scripts/wd_add_dsstox_ids.R --batch-size=10000 --conflict-policy=exclude
 ```
 
-Supported flags: `--database=<name>`, `--source=<path|url>`, `--qs-out=<path>`,
-`--ranks-out=<path>`, `--conflicts-out=<path>`, `--endpoint=<url>`,
-`--match-mode=<key|pair>`, `--batch-size=<int>`, `--dry-run`,
-`--list-databases`, `--help`.
+Supported flags: `--database=<name[,name2]>`, `--all`, `--source=<path|url>`,
+`--qs-out=<path>`, `--ranks-out=<path>`, `--conflicts-out=<path>`,
+`--endpoint=<url>`, `--match-mode=<key|pair>`,
+`--conflict-policy=<report|exclude>`, `--batch-size=<int>`, `--cache-dir=<dir>`,
+`--refresh`, `--dry-run`, `--list-databases`, `--help`.
 
 ## Output Formats
 
