@@ -70,4 +70,288 @@ test_that("curate_database and run_curation_cli work offline end-to-end", {
     run_curation_cli(c("--database=npatlas", "--batch-size=0")),
     "Invalid `--batch-size=`"
   )
+  expect_error(run_curation_cli(123), "character vector")
+  expect_error(
+    run_curation_cli(c("--all", "--database=npatlas")),
+    "Cannot combine"
+  )
+  expect_error(
+    run_curation_cli(c("--database=   ")),
+    "at least one database"
+  )
+  expect_error(
+    run_curation_cli(c("--database=npatlas,swisslipids", "--qs-out=out.csv")),
+    "Single-database overrides"
+  )
+})
+
+test_that("curate_database and CLI support cache, exclude, and --all", {
+  work <- tempfile("wd_multi_")
+  dir.create(work, recursive = TRUE)
+  on.exit(unlink(work, recursive = TRUE), add = TRUE)
+
+  # Pre-build a minimal valid parquet file and zip archives for --all
+  pq_src <- file.path(work, "sc.parquet")
+  con <- DBI::dbConnect(duckdb::duckdb(), dbdir = ":memory:")
+  on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
+  DBI::dbWriteTable(
+    con,
+    "sc_tbl",
+    data.frame(
+      id = "31746201",
+      inchi_key = "BSYNRYMUTXBXSQ-UHFFFAOYSA-N",
+      stringsAsFactors = FALSE
+    )
+  )
+  escaped_pq <- gsub("'", "''", pq_src, fixed = TRUE)
+  DBI::dbExecute(
+    con,
+    paste0("COPY sc_tbl TO '", escaped_pq, "' (FORMAT PARQUET)")
+  )
+
+  sdf_src <- file.path(work, "structures.sdf")
+  writeLines(
+    c(
+      "> <DATABASE_ID>",
+      "HMDB0000122",
+      "> <INCHI_KEY>",
+      "BSYNRYMUTXBXSQ-UHFFFAOYSA-N",
+      "$$$$"
+    ),
+    sdf_src
+  )
+  hmdb_zip <- file.path(work, "hmdb.zip")
+  utils::zip(zipfile = hmdb_zip, files = sdf_src, flags = "-j -q")
+
+  unii_txt <- file.path(work, "UNII_Records_2026.txt")
+  writeLines(
+    c("UNII\tINCHIKEY", "Y5J85TQB5Y\tBSYNRYMUTXBXSQ-UHFFFAOYSA-N"),
+    unii_txt
+  )
+  unii_zip <- file.path(work, "unii.zip")
+  utils::zip(zipfile = unii_zip, files = unii_txt, flags = "-j -q")
+
+  # Minimal valid OOXML xlsx for DSSTox
+  xlsx_stage <- file.path(work, "ooxml")
+  dir.create(file.path(xlsx_stage, "_rels"), recursive = TRUE)
+  dir.create(file.path(xlsx_stage, "xl", "_rels"), recursive = TRUE)
+  dir.create(file.path(xlsx_stage, "xl", "worksheets"), recursive = TRUE)
+  writeLines(
+    c(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+      paste0(
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/',
+        'content-types">'
+      ),
+      paste0(
+        '<Default Extension="rels" ContentType="application/',
+        'vnd.openxmlformats-package.relationships+xml"/>'
+      ),
+      '<Default Extension="xml" ContentType="application/xml"/>',
+      paste0(
+        '<Override PartName="/xl/workbook.xml" ContentType="application/',
+        'vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+      ),
+      paste0(
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="',
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.",
+        'worksheet+xml"/>'
+      ),
+      "</Types>"
+    ),
+    file.path(xlsx_stage, "[Content_Types].xml")
+  )
+  writeLines(
+    c(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+      paste0(
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/',
+        '2006/relationships">'
+      ),
+      paste0(
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/',
+        'officeDocument/2006/relationships/officeDocument" ',
+        'Target="xl/workbook.xml"/>'
+      ),
+      "</Relationships>"
+    ),
+    file.path(xlsx_stage, "_rels", ".rels")
+  )
+  writeLines(
+    c(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+      paste0(
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/',
+        '2006/main" xmlns:r="http://schemas.openxmlformats.org/',
+        'officeDocument/2006/relationships">'
+      ),
+      '<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>',
+      "</workbook>"
+    ),
+    file.path(xlsx_stage, "xl", "workbook.xml")
+  )
+  writeLines(
+    c(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+      paste0(
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/',
+        '2006/relationships">'
+      ),
+      paste0(
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/',
+        'officeDocument/2006/relationships/worksheet" ',
+        'Target="worksheets/sheet1.xml"/>'
+      ),
+      "</Relationships>"
+    ),
+    file.path(xlsx_stage, "xl", "_rels", "workbook.xml.rels")
+  )
+  writeLines(
+    c(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+      paste0(
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/',
+        '2006/main"><sheetData>'
+      ),
+      paste0(
+        '<row r="1"><c r="A1" t="inlineStr"><is><t>DTXSID</t></is></c>',
+        '<c r="B1" t="inlineStr"><is><t>INCHIKEY</t></is></c></row>'
+      ),
+      paste0(
+        '<row r="2"><c r="A2" t="inlineStr"><is><t>DTXSID6087048</t>',
+        '</is></c><c r="B2" t="inlineStr"><is>',
+        "<t>BSYNRYMUTXBXSQ-UHFFFAOYSA-N</t></is></c></row>"
+      ),
+      "</sheetData></worksheet>"
+    ),
+    file.path(xlsx_stage, "xl", "worksheets", "sheet1.xml")
+  )
+  xlsx_file <- file.path(work, "dsstox.xlsx")
+  old_wd <- setwd(xlsx_stage)
+  on.exit(setwd(old_wd), add = TRUE)
+  utils::zip(
+    zipfile = xlsx_file,
+    files = c(
+      "[Content_Types].xml",
+      "_rels/.rels",
+      "xl/workbook.xml",
+      "xl/_rels/workbook.xml.rels",
+      "xl/worksheets/sheet1.xml"
+    ),
+    flags = "-q"
+  )
+  setwd(old_wd)
+  dsstox_zip <- file.path(work, "dsstox.zip")
+  utils::zip(zipfile = dsstox_zip, files = xlsx_file, flags = "-j -q")
+
+  chebi_gz <- file.path(work, "chebi.tsv.gz")
+  gz <- gzfile(chebi_gz, "wt")
+  writeLines(
+    c("compound_id\tstandard_inchi\tmolfile", "15660\tInChI=1S/CH4/h1H4\tok"),
+    gz
+  )
+  close(gz)
+
+  mock_all <- function(url, destfile, ...) {
+    if (grepl("statement_key", url, fixed = TRUE)) {
+      writeLines("structure,external_id,key,statement,statement_key", destfile)
+    } else if (grepl("P234", url, fixed = TRUE)) {
+      writeLines(c("structure,key", "Q37129,InChI=1S/CH4/h1H4"), destfile)
+    } else if (grepl("P235", url, fixed = TRUE)) {
+      writeLines(
+        c("structure,key", "Q18216,BSYNRYMUTXBXSQ-UHFFFAOYSA-N"),
+        destfile
+      )
+    } else if (grepl("qlever\\.dev/api/pubchem", url)) {
+      writeLines(
+        c("cid,inchikey", "2244,BSYNRYMUTXBXSQ-UHFFFAOYSA-N"),
+        destfile
+      )
+    } else if (grepl("chebi", url, fixed = TRUE)) {
+      file.copy(chebi_gz, destfile, overwrite = TRUE)
+    } else if (grepl("drugbank", url, fixed = TRUE)) {
+      writeLines(
+        c(
+          "DrugBank ID,Standard InChI Key",
+          "DB00945,BSYNRYMUTXBXSQ-UHFFFAOYSA-N"
+        ),
+        destfile
+      )
+    } else if (grepl("clowder", url, fixed = TRUE)) {
+      file.copy(dsstox_zip, destfile, overwrite = TRUE)
+    } else if (grepl("hmdb", url, fixed = TRUE)) {
+      file.copy(hmdb_zip, destfile, overwrite = TRUE)
+    } else if (grepl("npatlas", url, fixed = TRUE)) {
+      writeLines(
+        c("npaid\tcompound_inchikey", "NPA021207\tBSYNRYMUTXBXSQ-UHFFFAOYSA-N"),
+        destfile
+      )
+    } else if (grepl("SureChEMBL", url, fixed = TRUE)) {
+      file.copy(pq_src, destfile, overwrite = TRUE)
+    } else if (grepl("swisslipids", url, fixed = TRUE)) {
+      writeLines(
+        c(
+          "Lipid ID\tInChI key (pH7.3)",
+          "SLM:000000001\tInChIKey=BSYNRYMUTXBXSQ-UHFFFAOYSA-N"
+        ),
+        destfile
+      )
+    } else if (grepl("uniisearch", url, fixed = TRUE)) {
+      file.copy(unii_zip, destfile, overwrite = TRUE)
+    }
+    list(status_code = 200L, headers = list(), path = destfile)
+  }
+
+  cache_d <- file.path(work, "cache")
+  all_res <- expect_output(
+    run_curation_cli(
+      args = c(
+        "--all",
+        "--dry-run",
+        paste0("--cache-dir=", cache_d),
+        "--refresh",
+        "--conflict-policy=exclude",
+        "--endpoint=https://example.org/sparql"
+      ),
+      fetcher = mock_all
+    ),
+    "database\\s+prop"
+  )
+  expect_equal(nrow(all_res$summary), 9L)
+  expect_true(all(all_res$summary$n_additions == 1L))
+  expect_true(file.exists(file.path(cache_d, "npatlas.tsv")))
+
+  two_res <- expect_output(
+    run_curation_cli(
+      args = c("--database=npatlas,swisslipids", "--dry-run"),
+      fetcher = mock_all
+    ),
+    "swisslipids"
+  )
+  expect_equal(nrow(two_res$summary), 2L)
+
+  # Missing-key wd_structures errors cleanly via .assert_data_frame_cols()
+  mock_empty_structs <- function(url, destfile, ...) {
+    if (grepl("P7746", url, fixed = TRUE)) {
+      writeLines("structure,external_id,key,statement,statement_key", destfile)
+    } else {
+      writeLines(c("foo,bar", "1,2"), destfile)
+    }
+    list(status_code = 200L, headers = list(), path = destfile)
+  }
+  npa_file <- file.path(work, "npa.tsv")
+  writeLines(
+    c("npaid\tcompound_inchikey", "NPA021207\tBSYNRYMUTXBXSQ-UHFFFAOYSA-N"),
+    npa_file
+  )
+  expect_error(
+    curate_database(
+      "npatlas",
+      source_path = npa_file,
+      fallback_endpoint = NULL,
+      write = FALSE,
+      fetcher = mock_empty_structs
+    ),
+    "missing required column"
+  )
 })

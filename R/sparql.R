@@ -213,7 +213,7 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
 
 .validate_tabular_payload <- function(path) {
   preview <- readLines(path, n = 5L, warn = FALSE, encoding = "UTF-8")
-  if (length(preview) == 0L) {
+  if (length(preview) == 0L || !any(nzchar(trimws(preview)))) {
     stop("SPARQL endpoint returned an empty response.", call. = FALSE)
   }
   first_line <- trimws(preview[1L])
@@ -244,9 +244,6 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
     data.table = TRUE,
     colClasses = "character"
   )
-  if (ncol(dt) == 0L) {
-    return(data.table::data.table())
-  }
   if (identical(sep, "\t")) {
     data.table::setnames(dt, sub("^\\?", "", names(dt)))
     if (nrow(dt) > 0L) {
@@ -559,9 +556,6 @@ fetch_pubchem_qlever <- function(
       min_delay = min_delay,
       fetcher = fetcher
     )
-    if (ncol(dt) == 0L) {
-      return(empty_dt)
-    }
     data.table::setnames(dt, tolower(sub("^\\?+", "", names(dt))))
     .assert_data_frame_cols(dt, c("cid", "inchikey"), "qlever_pubchem")
     out <- .make_dt(

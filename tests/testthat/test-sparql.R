@@ -182,3 +182,145 @@ test_that("fetch_pubchem_qlever chunks, bisects failures, and validates", {
   empty <- fetch_pubchem_qlever(character())
   expect_equal(nrow(empty), 0L)
 })
+
+test_that("query_sparql handles empty payloads, errors, and retry limits", {
+  mock_empty <- function(url, destfile, ...) {
+    file.create(destfile)
+    list(status_code = 200L, headers = list(), path = destfile)
+  }
+  expect_error(
+    query_sparql(
+      "SELECT * WHERE {}",
+      fallback_endpoint = NULL,
+      max_retries = 1L,
+      fetcher = mock_empty
+    ),
+    "empty response"
+  )
+
+  mock_ws <- function(url, destfile, ...) {
+    writeLines("   ", destfile)
+    list(status_code = 200L, headers = list(), path = destfile)
+  }
+  expect_error(
+    query_sparql(
+      "SELECT * WHERE {}",
+      fallback_endpoint = NULL,
+      max_retries = 1L,
+      fetcher = mock_ws
+    ),
+    "empty response"
+  )
+
+  state <- new.env(parent = emptyenv())
+  state$calls <- 0L
+  mock_503 <- function(url, destfile, ...) {
+    state$calls <- state$calls + 1L
+    writeLines("service unavailable", destfile)
+    list(status_code = 503L, headers = list(), path = destfile)
+  }
+  expect_error(
+    query_sparql(
+      "SELECT * WHERE {}",
+      fallback_endpoint = NULL,
+      max_retries = 2L,
+      backoff_base = 0,
+      min_delay = 0.001,
+      fetcher = mock_503
+    ),
+    "HTTP 503.*service unavailable"
+  )
+  expect_equal(state$calls, 4L)
+
+  mock_500_no_file <- function(url, destfile, ...) {
+    list(status_code = 500L, headers = list(), path = destfile)
+  }
+  expect_error(
+    query_sparql(
+      "SELECT * WHERE {}",
+      fallback_endpoint = NULL,
+      max_retries = 1L,
+      fetcher = mock_500_no_file
+    ),
+    "HTTP 500"
+  )
+
+  mock_throw <- function(url, destfile, ...) {
+    stop("connection reset")
+  }
+  expect_error(
+    query_sparql(
+      "SELECT * WHERE {}",
+      fallback_endpoint = NULL,
+      max_retries = 2L,
+      backoff_base = 0,
+      fetcher = mock_throw
+    ),
+    "failed after 2 attempt"
+  )
+
+  mock_null_status <- function(url, destfile, ...) {
+    writeLines(c("structure,key", "Q42,KEY1"), destfile)
+    list(status_code = NULL, headers = list(), path = destfile)
+  }
+  res_null <- query_sparql(
+    "SELECT * WHERE {}",
+    fallback_endpoint = NULL,
+    fetcher = mock_null_status
+  )
+  expect_identical(res_null$structure, "Q42")
+
+  mock_missing_file <- function(url, destfile, ...) {
+    list(status_code = 200L, headers = list(), path = destfile)
+  }
+  expect_error(
+    query_sparql(
+      "SELECT * WHERE {}",
+      fallback_endpoint = NULL,
+      max_retries = 1L,
+      fetcher = mock_missing_file
+    ),
+    "without creating output file"
+  )
+})
+
+test_that("fetch_pubchem_qlever handles empty and mismatched schemas", {
+  expect_error(fetch_pubchem_qlever(123), "character vector")
+
+  mock_header_only <- function(url, destfile, ...) {
+    writeLines("cid,inchikey", destfile)
+    list(status_code = 200L, headers = list(), path = destfile)
+  }
+  res_empty <- fetch_pubchem_qlever(
+    "BSYNRYMUTXBXSQ-UHFFFAOYSA-N",
+    fetcher = mock_header_only
+  )
+  expect_equal(nrow(res_empty), 0L)
+  expect_identical(names(res_empty), c("id", "key"))
+
+  mock_zero_col <- function(url, destfile, ...) {
+    writeLines("   ", destfile)
+    list(status_code = 200L, headers = list(), path = destfile)
+  }
+  expect_error(
+    fetch_pubchem_qlever(
+      "BSYNRYMUTXBXSQ-UHFFFAOYSA-N",
+      min_chunk_size = 1000L,
+      fetcher = mock_zero_col
+    ),
+    "empty response"
+  )
+
+  mock_bad_schema <- function(url, destfile, ...) {
+    writeLines(c("foo,bar", "1,2"), destfile)
+    list(status_code = 200L, headers = list(), path = destfile)
+  }
+  expect_error(
+    fetch_pubchem_qlever(
+      "BSYNRYMUTXBXSQ-UHFFFAOYSA-N",
+      min_chunk_size = 1000L,
+      fetcher = mock_bad_schema
+    ),
+    "missing required column"
+  )
+})

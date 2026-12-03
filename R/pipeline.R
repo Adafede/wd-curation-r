@@ -119,11 +119,7 @@ curate_database <- function(
     fetcher = fetcher
   )
 
-  struct_keys <- if ("key" %in% names(wd_structures)) {
-    wd_structures[["key"]]
-  } else {
-    character()
-  }
+  struct_keys <- as.character(wd_structures[["key"]])
 
   external_data <- read_external_source(
     database = spec$database,
