@@ -272,6 +272,113 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
   dt
 }
 
+.execute_sparql_request <- function(
+  sparql_query,
+  endpoint,
+  accept,
+  sep,
+  use_post,
+  remove_url,
+  agent,
+  timeout,
+  max_retries,
+  backoff_base,
+  min_delay,
+  fetcher
+) {
+  tmp <- tempfile(fileext = if (identical(sep, "\t")) ".tsv" else ".csv")
+  on.exit(unlink(tmp), add = TRUE)
+
+  headers <- c(
+    "Accept" = accept,
+    "Accept-Encoding" = "gzip, deflate",
+    "User-Agent" = agent
+  )
+  postfields <- NULL
+  url <- endpoint
+  if (isTRUE(use_post)) {
+    headers[["Content-Type"]] <- "application/x-www-form-urlencoded"
+    postfields <- paste0("query=", curl::curl_escape(sparql_query))
+  } else {
+    joiner <- if (grepl("?", endpoint, fixed = TRUE)) "&" else "?"
+    url <- paste0(endpoint, joiner, "query=", curl::curl_escape(sparql_query))
+  }
+
+  .perform_fetch_with_retry(
+    url = url,
+    destfile = tmp,
+    headers = headers,
+    timeout = timeout,
+    post = use_post,
+    postfields = postfields,
+    max_retries = max_retries,
+    backoff_base = backoff_base,
+    min_delay = min_delay,
+    fetcher = fetcher
+  )
+  .parse_sparql_delimited(tmp, sep = sep, remove_url = remove_url)
+}
+
+.query_sparql_endpoint <- function(
+  sparql_query,
+  endpoint,
+  use_post,
+  remove_url,
+  agent,
+  timeout,
+  max_retries,
+  backoff_base,
+  min_delay,
+  fetcher
+) {
+  tryCatch(
+    .execute_sparql_request(
+      sparql_query = sparql_query,
+      endpoint = endpoint,
+      accept = "text/csv",
+      sep = ",",
+      use_post = use_post,
+      remove_url = remove_url,
+      agent = agent,
+      timeout = timeout,
+      max_retries = max_retries,
+      backoff_base = backoff_base,
+      min_delay = min_delay,
+      fetcher = fetcher
+    ),
+    error = function(e_csv) {
+      tryCatch(
+        .execute_sparql_request(
+          sparql_query = sparql_query,
+          endpoint = endpoint,
+          accept = "text/tab-separated-values",
+          sep = "\t",
+          use_post = use_post,
+          remove_url = remove_url,
+          agent = agent,
+          timeout = timeout,
+          max_retries = max_retries,
+          backoff_base = backoff_base,
+          min_delay = min_delay,
+          fetcher = fetcher
+        ),
+        error = function(e_tsv) {
+          stop(
+            "SPARQL query failed on ",
+            endpoint,
+            " (CSV: ",
+            conditionMessage(e_csv),
+            "; TSV: ",
+            conditionMessage(e_tsv),
+            ").",
+            call. = FALSE
+          )
+        }
+      )
+    }
+  )
+}
+
 #' Execute a SPARQL Query with Retry and Endpoint Fallback
 #'
 #' Queries a SPARQL endpoint expecting CSV (falling back to TSV when CSV fails),
@@ -332,70 +439,19 @@ query_sparql <- function(
   backoff_base <- .assert_nonneg_num(backoff_base, "backoff_base")
   min_delay <- .assert_nonneg_num(min_delay, "min_delay")
 
-  run_once <- function(ep, accept, sep, use_post) {
-    tmp <- tempfile(fileext = if (identical(sep, "\t")) ".tsv" else ".csv")
-    on.exit(unlink(tmp), add = TRUE)
-
-    headers <- c(
-      "Accept" = accept,
-      "Accept-Encoding" = "gzip, deflate",
-      "User-Agent" = agent
-    )
-    postfields <- NULL
-    url <- ep
-    if (isTRUE(use_post)) {
-      headers[["Content-Type"]] <- "application/x-www-form-urlencoded"
-      postfields <- paste0("query=", curl::curl_escape(sparql_query))
-    } else {
-      joiner <- if (grepl("?", ep, fixed = TRUE)) "&" else "?"
-      url <- paste0(ep, joiner, "query=", curl::curl_escape(sparql_query))
-    }
-
-    .perform_fetch_with_retry(
-      url = url,
-      destfile = tmp,
-      headers = headers,
+  tryCatch(
+    .query_sparql_endpoint(
+      sparql_query = sparql_query,
+      endpoint = endpoint,
+      use_post = post,
+      remove_url = remove_url,
+      agent = agent,
       timeout = timeout,
-      post = use_post,
-      postfields = postfields,
       max_retries = max_retries,
       backoff_base = backoff_base,
       min_delay = min_delay,
       fetcher = fetcher
-    )
-    .parse_sparql_delimited(tmp, sep = sep, remove_url = remove_url)
-  }
-
-  run_endpoint <- function(ep, use_post) {
-    tryCatch(
-      run_once(ep, accept = "text/csv", sep = ",", use_post = use_post),
-      error = function(e_csv) {
-        tryCatch(
-          run_once(
-            ep,
-            accept = "text/tab-separated-values",
-            sep = "\t",
-            use_post = use_post
-          ),
-          error = function(e_tsv) {
-            stop(
-              "SPARQL query failed on ",
-              ep,
-              " (CSV: ",
-              conditionMessage(e_csv),
-              "; TSV: ",
-              conditionMessage(e_tsv),
-              ").",
-              call. = FALSE
-            )
-          }
-        )
-      }
-    )
-  }
-
-  tryCatch(
-    run_endpoint(endpoint, use_post = post),
+    ),
     error = function(e_primary) {
       has_fb <- !is.null(fallback_endpoint) &&
         !identical(endpoint, fallback_endpoint)
@@ -410,7 +466,18 @@ query_sparql <- function(
         ".",
         call. = FALSE
       )
-      run_endpoint(fallback_endpoint, use_post = TRUE)
+      .query_sparql_endpoint(
+        sparql_query = sparql_query,
+        endpoint = fallback_endpoint,
+        use_post = TRUE,
+        remove_url = remove_url,
+        agent = agent,
+        timeout = timeout,
+        max_retries = max_retries,
+        backoff_base = backoff_base,
+        min_delay = min_delay,
+        fetcher = fetcher
+      )
     }
   )
 }

@@ -19,7 +19,9 @@ curate_database(
   backoff_base = 1,
   min_delay = 0,
   write = TRUE,
-  fetcher = NULL
+  fetcher = NULL,
+  cache_dir = NULL,
+  refresh = FALSE
 )
 }
 \arguments{
@@ -59,6 +61,12 @@ defaults to the registry path when \code{NULL}.}
 
 \item{fetcher}{Optional fetch function passed to \code{\link[=query_sparql]{query_sparql()}} and
 \code{\link[=read_external_source]{read_external_source()}} for offline testing.}
+
+\item{cache_dir}{Optional character(1) directory path for caching downloaded
+upstream source dumps across runs (default \code{NULL}, disabled).}
+
+\item{refresh}{Logical(1). Re-download cached upstream files even when
+already present in \code{cache_dir} (default \code{FALSE}).}
 }
 \value{
 A \code{"wd_curation_plan"} object with an additional \code{written} element

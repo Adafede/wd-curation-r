@@ -33,9 +33,6 @@ parse_sdf_records <- function(
   delim <- lines == "$$$$"
   rec_id <- cumsum(delim) + 1L
   n_rec <- max(rec_id)
-  if (n_rec == 0L) {
-    return(empty_dt)
-  }
 
   extract_tag <- function(tag) {
     vals <- rep(NA_character_, n_rec)
@@ -216,7 +213,57 @@ download_source <- function(
   .clean_source_table(id = dt[["Lipid ID"]], key = keys)
 }
 
-.read_zip_sdf <- function(path) {
+.read_sdf_stream <- function(
+  path,
+  chunk_lines = 100000L,
+  id_tag = "> <DATABASE_ID>",
+  key_tag = "> <INCHI_KEY>"
+) {
+  chunk_lines <- .assert_positive_int(chunk_lines, "chunk_lines")
+  con <- file(path, open = "r", encoding = "UTF-8")
+  on.exit(close(con), add = TRUE)
+
+  parts <- list()
+  carry <- character()
+  repeat {
+    chunk <- readLines(con, n = chunk_lines, warn = FALSE)
+    if (length(chunk) == 0L) {
+      break
+    }
+    buf <- if (length(carry) > 0L) c(carry, chunk) else chunk
+    delim_idx <- which(buf == "$$$$")
+    if (length(delim_idx) == 0L) {
+      carry <- buf
+      next
+    }
+    last_delim <- delim_idx[length(delim_idx)]
+    parsed <- parse_sdf_records(
+      buf[seq_len(last_delim)],
+      id_tag = id_tag,
+      key_tag = key_tag
+    )
+    if (nrow(parsed) > 0L) {
+      parts[[length(parts) + 1L]] <- parsed
+    }
+    carry <- if (last_delim < length(buf)) {
+      buf[seq.int(last_delim + 1L, length(buf))]
+    } else {
+      character()
+    }
+  }
+  if (length(carry) > 0L) {
+    parsed <- parse_sdf_records(carry, id_tag = id_tag, key_tag = key_tag)
+    if (nrow(parsed) > 0L) {
+      parts[[length(parts) + 1L]] <- parsed
+    }
+  }
+  if (length(parts) == 0L) {
+    return(.make_dt(id = character(), key = character()))
+  }
+  data.table::rbindlist(parts, use.names = TRUE)
+}
+
+.read_zip_sdf <- function(path, chunk_lines = 100000L) {
   exdir <- tempfile("wd_sdf_")
   dir.create(exdir, recursive = TRUE)
   on.exit(unlink(exdir, recursive = TRUE), add = TRUE)
@@ -228,7 +275,7 @@ download_source <- function(
   }
   extracted <- utils::unzip(zipfile = path, files = sdf_files, exdir = exdir)
   parts <- lapply(extracted, function(f) {
-    parse_sdf_records(readLines(f, warn = FALSE, encoding = "UTF-8"))
+    .read_sdf_stream(f, chunk_lines = chunk_lines)
   })
   dt <- data.table::rbindlist(parts, use.names = TRUE)
   .clean_source_table(id = dt[["id"]], key = dt[["key"]])
@@ -333,6 +380,30 @@ download_source <- function(
   .clean_source_table(id = res[["id"]], key = res[["key"]])
 }
 
+.source_file_ext <- function(target, source_format) {
+  if (grepl("\\.zip($|\\?)", target, ignore.case = TRUE)) {
+    return(".zip")
+  }
+  if (grepl("\\.gz($|\\?)", target, ignore.case = TRUE)) {
+    return(".tsv.gz")
+  }
+  if (grepl("\\.parquet($|\\?)", target, ignore.case = TRUE)) {
+    return(".parquet")
+  }
+  switch(
+    source_format,
+    chebi_tsv_gz = ".tsv.gz",
+    drugbank_csv = ".csv",
+    npatlas_tsv = ".tsv",
+    swisslipids_tsv = ".tsv",
+    zip_sdf = ".zip",
+    zip_tsv = ".zip",
+    zip_xlsx = ".zip",
+    parquet = ".parquet",
+    ".dat"
+  )
+}
+
 #' Read and Normalize an External Chemical Database Source
 #'
 #' Loads an external chemical database from `path` (or downloads/queries the
@@ -352,6 +423,10 @@ download_source <- function(
 #' @param min_delay Numeric(1). Minimum delay before HTTP requests
 #'   (default `0`).
 #' @param fetcher Optional fetch function for testing.
+#' @param cache_dir Optional character(1) directory path for caching downloaded
+#'   upstream source dumps across runs (default `NULL`, disabled).
+#' @param refresh Logical(1). Re-download cached upstream files even when
+#'   already present in `cache_dir` (default `FALSE`).
 #'
 #' @return A `data.table` with character columns `id` and `key`.
 #' @export
@@ -375,12 +450,18 @@ read_external_source <- function(
   max_retries = 3L,
   backoff_base = 1,
   min_delay = 0,
-  fetcher = NULL
+  fetcher = NULL,
+  cache_dir = NULL,
+  refresh = FALSE
 ) {
   spec <- wd_database_spec(database)
   if (!is.null(path)) {
     .assert_scalar_chr(path, "path")
   }
+  if (!is.null(cache_dir)) {
+    .assert_scalar_chr(cache_dir, "cache_dir")
+  }
+  .assert_scalar_lgl(refresh, "refresh")
 
   if (identical(spec$source_format, "qlever_pubchem") && is.null(path)) {
     if (is.null(inchikeys)) {
@@ -407,25 +488,52 @@ read_external_source <- function(
   target <- if (is.null(path)) spec$source_url else path
   local_path <- target
   if (grepl("^https?://", target, perl = TRUE)) {
-    ext <- if (grepl("\\.zip($|\\?)", target, ignore.case = TRUE)) {
-      ".zip"
-    } else if (grepl("\\.gz($|\\?)", target, ignore.case = TRUE)) {
-      ".tsv.gz"
-    } else if (grepl("\\.parquet($|\\?)", target, ignore.case = TRUE)) {
-      ".parquet"
+    ext <- .source_file_ext(target, spec$source_format)
+    if (!is.null(cache_dir)) {
+      if (!dir.exists(cache_dir)) {
+        dir.create(cache_dir, recursive = TRUE)
+      }
+      cache_path <- file.path(cache_dir, paste0(spec$database, ext))
+      f_size <- file.info(cache_path)$size
+      needs_fetch <- isTRUE(refresh) ||
+        !file.exists(cache_path) ||
+        is.na(f_size) ||
+        f_size <= 0
+      if (needs_fetch) {
+        tmp_path <- tempfile(
+          pattern = paste0(".", spec$database, "_"),
+          tmpdir = cache_dir,
+          fileext = ext
+        )
+        on.exit(if (file.exists(tmp_path)) unlink(tmp_path), add = TRUE)
+        download_source(
+          url = target,
+          destfile = tmp_path,
+          timeout = timeout,
+          max_retries = max_retries,
+          backoff_base = backoff_base,
+          fetcher = fetcher
+        )
+        if (file.exists(cache_path)) {
+          unlink(cache_path)
+        }
+        if (!file.rename(tmp_path, cache_path)) {
+          stop("Failed to write cached source: ", cache_path, call. = FALSE)
+        }
+      }
+      local_path <- cache_path
     } else {
-      ".dat"
+      local_path <- tempfile(fileext = ext)
+      on.exit(unlink(local_path), add = TRUE)
+      download_source(
+        url = target,
+        destfile = local_path,
+        timeout = timeout,
+        max_retries = max_retries,
+        backoff_base = backoff_base,
+        fetcher = fetcher
+      )
     }
-    local_path <- tempfile(fileext = ext)
-    on.exit(unlink(local_path), add = TRUE)
-    download_source(
-      url = target,
-      destfile = local_path,
-      timeout = timeout,
-      max_retries = max_retries,
-      backoff_base = backoff_base,
-      fetcher = fetcher
-    )
   } else if (!file.exists(local_path)) {
     stop("External source file does not exist: ", local_path, call. = FALSE)
   }
