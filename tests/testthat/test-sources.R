@@ -594,3 +594,33 @@ test_that("read_external_source downloads URLs, runs QLever, and caches", {
     "DB00945"
   )
 })
+
+test_that("read_external_source reads gzipped files with or without .gz", {
+  work <- tempfile("wd_gz_test_")
+  dir.create(work, recursive = TRUE)
+  on.exit(unlink(work, recursive = TRUE), add = TRUE)
+
+  lines <- c(
+    "compound_id\tstandard_inchi\tmolfile",
+    "15660\tInChI=1S/CH4/h1H4\tmol_ok",
+    "65313\tInChI=1S/C2H6/c1-2/h1-2H3\tM  STY  1   1 SUP"
+  )
+
+  gz_ext <- file.path(work, "chebi.tsv.gz")
+  con1 <- gzfile(gz_ext, "wt")
+  writeLines(lines, con1)
+  close(con1)
+
+  gz_no_ext <- file.path(work, "chebi.dat")
+  con2 <- gzfile(gz_no_ext, "wt")
+  writeLines(lines, con2)
+  close(con2)
+
+  res_ext <- read_external_source("chebi", path = gz_ext)
+  expect_identical(res_ext$id, "15660")
+  expect_identical(res_ext$key, "InChI=1S/CH4/h1H4")
+
+  res_no_ext <- read_external_source("chebi", path = gz_no_ext)
+  expect_identical(res_no_ext$id, "15660")
+  expect_identical(res_no_ext$key, "InChI=1S/CH4/h1H4")
+})

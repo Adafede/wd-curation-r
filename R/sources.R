@@ -136,13 +136,55 @@ download_source <- function(
   dt
 }
 
+.is_gzip_file <- function(path) {
+  con <- file(path, open = "rb")
+  on.exit(close(con), add = TRUE)
+  magic <- readBin(con, what = "raw", n = 2L)
+  identical(magic, as.raw(c(0x1fL, 0x8bL)))
+}
+
+.decompress_gzip_to <- function(src, dest) {
+  in_con <- gzfile(src, open = "rb")
+  on.exit(close(in_con), add = TRUE)
+  out_con <- file(dest, open = "wb")
+  on.exit(close(out_con), add = TRUE)
+  repeat {
+    chunk <- readBin(in_con, what = "raw", n = 1048576L)
+    if (length(chunk) == 0L) {
+      break
+    }
+    writeBin(chunk, out_con)
+  }
+  dest
+}
+
+.fread_source <- function(path, select = NULL) {
+  read_path <- path
+  if (.is_gzip_file(path) || grepl("\\.gz$", path, ignore.case = TRUE)) {
+    read_path <- tempfile(fileext = ".txt")
+    on.exit(unlink(read_path), add = TRUE)
+    .decompress_gzip_to(path, read_path)
+  }
+  if (is.null(select)) {
+    data.table::fread(
+      file = read_path,
+      showProgress = FALSE,
+      data.table = TRUE,
+      colClasses = "character"
+    )
+  } else {
+    data.table::fread(
+      file = read_path,
+      select = select,
+      showProgress = FALSE,
+      data.table = TRUE,
+      colClasses = "character"
+    )
+  }
+}
+
 .read_chebi_tsv <- function(path) {
-  dt <- data.table::fread(
-    file = path,
-    showProgress = FALSE,
-    data.table = TRUE,
-    colClasses = "character"
-  )
+  dt <- .fread_source(path)
   .assert_data_frame_cols(
     dt,
     c("compound_id", "standard_inchi", "molfile"),
@@ -158,13 +200,7 @@ download_source <- function(
 }
 
 .read_drugbank_csv <- function(path) {
-  dt <- data.table::fread(
-    file = path,
-    select = c("DrugBank ID", "Standard InChI Key"),
-    showProgress = FALSE,
-    data.table = TRUE,
-    colClasses = "character"
-  )
+  dt <- .fread_source(path, select = c("DrugBank ID", "Standard InChI Key"))
   .assert_data_frame_cols(
     dt,
     c("DrugBank ID", "Standard InChI Key"),
@@ -177,13 +213,7 @@ download_source <- function(
 }
 
 .read_npatlas_tsv <- function(path) {
-  dt <- data.table::fread(
-    file = path,
-    select = c("npaid", "compound_inchikey"),
-    showProgress = FALSE,
-    data.table = TRUE,
-    colClasses = "character"
-  )
+  dt <- .fread_source(path, select = c("npaid", "compound_inchikey"))
   .assert_data_frame_cols(
     dt,
     c("npaid", "compound_inchikey"),
@@ -196,13 +226,7 @@ download_source <- function(
 }
 
 .read_swisslipids_tsv <- function(path) {
-  dt <- data.table::fread(
-    file = path,
-    select = c("Lipid ID", "InChI key (pH7.3)"),
-    showProgress = FALSE,
-    data.table = TRUE,
-    colClasses = "character"
-  )
+  dt <- .fread_source(path, select = c("Lipid ID", "InChI key (pH7.3)"))
   .assert_data_frame_cols(
     dt,
     c("Lipid ID", "InChI key (pH7.3)"),
@@ -296,13 +320,7 @@ download_source <- function(
     )
   }
   extracted <- utils::unzip(zipfile = path, files = target[1L], exdir = exdir)
-  dt <- data.table::fread(
-    file = extracted[1L],
-    select = c("UNII", "INCHIKEY"),
-    showProgress = FALSE,
-    data.table = TRUE,
-    colClasses = "character"
-  )
+  dt <- .fread_source(extracted[1L], select = c("UNII", "INCHIKEY"))
   .assert_data_frame_cols(dt, c("UNII", "INCHIKEY"), "unii_source")
   .clean_source_table(id = dt[["UNII"]], key = dt[["INCHIKEY"]])
 }
@@ -554,12 +572,7 @@ read_external_source <- function(
 }
 
 .read_pubchem_local <- function(path) {
-  dt <- data.table::fread(
-    file = path,
-    showProgress = FALSE,
-    data.table = TRUE,
-    colClasses = "character"
-  )
+  dt <- .fread_source(path)
   data.table::setnames(dt, tolower(names(dt)))
   if (all(c("cid", "inchikey") %in% names(dt))) {
     return(.clean_source_table(id = dt[["cid"]], key = dt[["inchikey"]]))
