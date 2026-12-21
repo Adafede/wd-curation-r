@@ -2,7 +2,7 @@
 # CITATION.cff file created with {cffr} R package
 # See also: https://docs.ropensci.org/cffr/
 # ------------------------------------------------
- 
+
 cff-version: 1.2.0
 message: 'To cite package "wdCurationR" in publications use:'
 type: software
@@ -33,4 +33,3 @@ keywords:
 - sparql
 - quickstatements
 - r
-
