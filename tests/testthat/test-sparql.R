@@ -410,3 +410,12 @@ test_that("PubChem chunks hold neighbouring keys and avoid the CID join", {
   expect_match(state$queries[2L], keys[1L], fixed = TRUE)
   expect_false(any(grepl("dcterms:identifier", state$queries, fixed = TRUE)))
 })
+
+test_that("rate limiting without Retry-After waits longer than an error", {
+  expect_equal(.retry_delay_seconds(list(), 1L, 1, status = 503L), 1)
+  expect_equal(.retry_delay_seconds(list(), 2L, 1, status = 429L), 120)
+  expect_equal(
+    .retry_delay_seconds(list("Retry-After" = "7"), 1L, 1, status = 429L),
+    7
+  )
+})
