@@ -20,12 +20,12 @@ test_that("plan_curation generates QuickStatements, Ranker, and conflicts", {
     key = c(
       "BSYNRYMUTXBXSQ-UHFFFAOYSA-N",
       "RYYVLZVUVIJVGH-UHFFFAOYSA-N",
-      "AAAAAAAAAAAAAAAAAAAAAAAAAA"
+      "WQZGKKKJIJFFOK-GASJEMHNSA-N"
     ),
     statement_key = c(
       "BSYNRYMUTXBXSQ-UHFFFAOYSA-N",
       "RYYVLZVUVIJVGH-UHFFFAOYSA-N",
-      "BBBBBBBBBBBBBBBBBBBBBBBBBB"
+      "ALRYLFIORABRTO-UHFFFAOYSA-N"
     ),
     stringsAsFactors = FALSE
   )
@@ -93,7 +93,7 @@ test_that("plan_curation handles ChEBI InChI, qualifier, and close matches", {
       "InChI=1S/OLD/h1H",
       "InChI=1S/CLOSE/h1H"
     ),
-    mapping_type = c("Q39893449", "Q39893449", "Q39893175"),
+    mapping_type = c("Q39893449", "Q39893449", "Q39893184"),
     stringsAsFactors = FALSE
   )
   structs <- data.frame(
@@ -538,4 +538,134 @@ test_that("Ranker cannot deprecate a supported ID via a second reference", {
       'Q18216|P662|"9999"|R-|P2241|Q25895909'
     )
   )
+})
+
+test_that("only comparable structure keys can justify a deprecation", {
+  # The same molecule written as a non-standard and as a standard key.
+  inchi <- "C5H9NO3/c6-4(3-7)1-2-5(8)9/h3-4H,1-2,6H2,(H,8,9)"
+  none <- data.frame(id = character(), key = character())
+  chebi <- plan_curation(
+    none,
+    data.frame(
+      structure = c("Q1", "Q2", "Q3"),
+      external_id = "57501",
+      key = c(paste0("InChI=1/", inchi), "garbage", "InChI=1S/CH4/h1H4"),
+      statement_key = paste0("InChI=1S/", inchi)
+    ),
+    data.frame(structure = character(), key = character()),
+    "chebi"
+  )
+  expect_identical(chebi$deprecations$qid, "Q3")
+
+  hmdb <- plan_curation(
+    none,
+    data.frame(
+      structure = c("Q1", "Q2"),
+      external_id = "HMDB0249350",
+      key = c("DTGKSKDOIYIVQL-IUNFSSIHNA-N", "BSYNRYMUTXBXSQ-UHFFFAOYSA-N"),
+      statement_key = "DTGKSKDOIYIVQL-UHFFFAOYSA-N"
+    ),
+    data.frame(structure = character(), key = character()),
+    "hmdb"
+  )
+  expect_identical(hmdb$deprecations$qid, "Q2")
+})
+
+test_that("an ID confirmed by the source is not deprecated for an old ref", {
+  key <- "BSYNRYMUTXBXSQ-UHFFFAOYSA-N"
+  plan <- plan_curation(
+    data.frame(id = "2244", key = key),
+    data.frame(
+      structure = "Q18216",
+      external_id = "2244",
+      key = key,
+      statement_key = "RYYVLZVUVIJVGH-UHFFFAOYSA-N"
+    ),
+    data.frame(structure = "Q18216", key = key),
+    "pubchem"
+  )
+  expect_identical(plan$additions$id, "2244")
+  expect_equal(nrow(plan$deprecations), 0L)
+})
+
+test_that("deprecated statements are neither re-deprecated nor re-added", {
+  key <- "BSYNRYMUTXBXSQ-UHFFFAOYSA-N"
+  other <- "RYYVLZVUVIJVGH-UHFFFAOYSA-N"
+  plan <- plan_curation(
+    data.frame(id = c("2244", "2519"), key = key),
+    data.frame(
+      structure = c("Q1", "Q2"),
+      external_id = c("2244", "9999"),
+      key = key,
+      statement_key = c(key, other),
+      rank = "http://wikiba.se/ontology#DeprecatedRank"
+    ),
+    data.frame(structure = "Q1", key = key),
+    "pubchem"
+  )
+  expect_equal(nrow(plan$ranker), 0L)
+  expect_identical(plan$additions$id, "2519")
+  expect_identical(plan$conflicts$conflict_type, "existing_rejected_id")
+  expect_identical(plan$conflicts$external_id, "2244")
+})
+
+test_that("a curated inexact ChEBI match is not overwritten as exact", {
+  key <- "InChI=1S/CH4/h1H4"
+  plan <- plan_curation(
+    data.frame(id = "16183", key = key),
+    data.frame(
+      structure = "Q37129",
+      external_id = "16183",
+      key = key,
+      statement_key = "",
+      mapping_type = "Q39893184"
+    ),
+    data.frame(structure = "Q37129", key = key),
+    "chebi"
+  )
+  expect_equal(nrow(plan$additions), 0L)
+  expect_identical(plan$conflicts$conflict_type, "existing_rejected_id")
+})
+
+test_that("a claim covers only the structure key in its own reference", {
+  keys <- c("BSYNRYMUTXBXSQ-UHFFFAOYSA-N", "RYYVLZVUVIJVGH-UHFFFAOYSA-N")
+  claims <- data.frame(
+    structure = "Q1",
+    external_id = "2244",
+    key = keys,
+    statement_key = keys[1L]
+  )
+  for (mode in c("key", "pair")) {
+    plan <- plan_curation(
+      data.frame(id = "2244", key = keys),
+      claims,
+      data.frame(structure = "Q1", key = keys),
+      "pubchem",
+      match_mode = mode
+    )
+    expect_identical(plan$additions$key, keys[2L], info = mode)
+  }
+})
+
+test_that("several new IDs for one item are reported and excludable", {
+  key <- "BSYNRYMUTXBXSQ-UHFFFAOYSA-N"
+  plan <- function(policy) {
+    plan_curation(
+      data.frame(id = c("1", "2"), key = key),
+      data.frame(
+        structure = character(),
+        external_id = character(),
+        key = character(),
+        statement_key = character()
+      ),
+      data.frame(structure = "Q1", key = key),
+      "pubchem",
+      conflict_policy = policy
+    )
+  }
+  expect_identical(
+    plan("report")$conflicts$conflict_type,
+    rep("multiple_new_ids", 2L)
+  )
+  expect_equal(nrow(plan("exclude")$additions), 0L)
 })

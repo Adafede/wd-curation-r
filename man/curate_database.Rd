@@ -75,8 +75,9 @@ upstream source dumps across runs (default \code{NULL}, disabled).}
 already present in \code{cache_dir} (default \code{FALSE}).}
 
 \item{wd_claims}{Optional pre-fetched claims \code{data.frame} or \code{data.table}
-(columns \code{structure}, \code{external_id}, \code{key}, \code{statement_key}) bypassing
-\code{\link[=build_claims_sparql]{build_claims_sparql()}} when non-\code{NULL}.}
+(columns \code{structure}, \code{external_id}, \code{key}, \code{statement_key}, and optional
+\code{mapping_type} and \code{rank}) bypassing \code{\link[=build_claims_sparql]{build_claims_sparql()}} when
+non-\code{NULL}.}
 
 \item{wd_structures}{Optional pre-fetched structures \code{data.frame} or
 \code{data.table} (columns \code{structure}, \code{key}) bypassing

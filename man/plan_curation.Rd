@@ -17,7 +17,9 @@ plan_curation(
 \item{external_data}{Data frame or \code{data.table} with columns \code{id} and \code{key}.}
 
 \item{wd_claims}{Data frame or \code{data.table} with columns \code{structure},
-\code{external_id}, \code{key}, \code{statement_key} (and optional \code{mapping_type}).}
+\code{external_id}, \code{key}, \code{statement_key} (and optional \code{mapping_type} and
+\code{rank}). Statements at deprecated rank never count as valid claims, are
+not deprecated again, and block re-adding the same ID to the item.}
 
 \item{wd_structures}{Data frame or \code{data.table} with columns \code{structure} and
 \code{key}.}
@@ -30,8 +32,10 @@ when the exact \verb{(id, key)} pair is already present.}
 
 \item{conflict_policy}{Character(1). \code{"report"} (default) emits all planned
 additions alongside the \code{conflicts} table; \code{"exclude"} withholds additions
-involved in \code{existing_different_id} or \code{ambiguous_key_multiple_qids}
-conflicts while still reporting them.}
+involved in \code{existing_different_id}, \code{multiple_new_ids}, or
+\code{ambiguous_key_multiple_qids} conflicts while still reporting them. IDs
+that the item already holds at deprecated rank or as an inexact mapping
+are always withheld and reported as \code{existing_rejected_id}.}
 }
 \value{
 An object of class \code{"wd_curation_plan"} containing \code{database},
