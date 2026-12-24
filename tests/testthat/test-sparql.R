@@ -231,7 +231,7 @@ test_that("query_sparql handles empty payloads, errors, and retry limits", {
     ),
     "HTTP 503.*service unavailable"
   )
-  expect_equal(state$calls, 4L)
+  expect_equal(state$calls, 2L)
 
   mock_500_no_file <- function(url, destfile, ...) {
     list(status_code = 500L, headers = list(), path = destfile)
@@ -348,6 +348,45 @@ test_that("query_sparql rejects results cut off by a server-side timeout", {
       "incomplete"
     )
   }
+})
+
+test_that("requests that cannot succeed are not repeated", {
+  state <- new.env(parent = emptyenv())
+  mock_status <- function(status, body) {
+    state$calls <- 0L
+    function(url, destfile, ...) {
+      state$calls <- state$calls + 1L
+      writeLines(body, destfile)
+      list(status_code = status, headers = list(), path = destfile)
+    }
+  }
+  fetch <- function(fetcher) {
+    query_sparql(
+      "Q",
+      fallback_endpoint = NULL,
+      backoff_base = 0,
+      fetcher = fetcher
+    )
+  }
+
+  timeout <- c("SPARQL-QUERY: Q", "java.util.concurrent.TimeoutException")
+  expect_error(fetch(mock_status(500L, timeout)), "HTTP 500")
+  expect_equal(state$calls, 1L)
+
+  partial <- c("key", "K1", "\tat java.lang.Thread.run(Thread.java:750)")
+  expect_error(fetch(mock_status(200L, partial)), "incomplete")
+  expect_equal(state$calls, 1L)
+
+  expect_error(
+    fetch_pubchem_qlever(
+      c("BSYNRYMUTXBXSQ-UHFFFAOYSA-N", "RYYVLZVUVIJVGH-UHFFFAOYSA-N"),
+      min_chunk_size = 1L,
+      max_retries = 1L,
+      fetcher = mock_status(429L, "query budget used up")
+    ),
+    "HTTP 429"
+  )
+  expect_equal(state$calls, 1L)
 })
 
 test_that("PubChem chunks hold neighbouring keys and avoid the CID join", {

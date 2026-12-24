@@ -50,9 +50,10 @@ columns (default \code{TRUE}).}
 A \code{data.table} containing query results.
 }
 \description{
-Queries a SPARQL endpoint expecting CSV (falling back to TSV when CSV fails),
-handles HTTP rate limits and transient errors with exponential backoff, and
-falls back to \code{fallback_endpoint} via POST when configured.
+Queries a SPARQL endpoint expecting CSV (falling back to TSV when the CSV
+response is unusable), handles HTTP rate limits and transient errors with
+exponential backoff, and falls back to \code{fallback_endpoint} via POST when
+configured.
 }
 \examples{
 mock_fetch <- function(url, destfile, ...) {
