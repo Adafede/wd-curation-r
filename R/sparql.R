@@ -211,6 +211,17 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
   }
 }
 
+# Blazegraph reports a timeout by appending a Java stack trace to the rows it
+# has already sent with HTTP 200.
+.ends_with_stack_trace <- function(path) {
+  con <- file(path, open = "rb")
+  on.exit(close(con), add = TRUE)
+  n_tail <- 4096L
+  seek(con, max(0, file.size(path) - n_tail))
+  tail_txt <- rawToChar(readBin(con, what = "raw", n = n_tail))
+  grepl("\n\tat [[:alnum:]_.$]+\\(", tail_txt, useBytes = TRUE)
+}
+
 .validate_tabular_payload <- function(path) {
   preview <- readLines(path, n = 5L, warn = FALSE, encoding = "UTF-8")
   if (length(preview) == 0L || !any(nzchar(trimws(preview)))) {
@@ -229,12 +240,15 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
       call. = FALSE
     )
   }
+  if (.ends_with_stack_trace(path)) {
+    stop("SPARQL endpoint returned an incomplete result.", call. = FALSE)
+  }
   invisible(TRUE)
 }
 
 .parse_sparql_delimited <- function(path, sep, remove_url) {
   .validate_tabular_payload(path)
-  dt <- data.table::fread(
+  dt <- .fread_complete(
     file = path,
     sep = sep,
     quote = if (identical(sep, "\t")) "" else "\"",

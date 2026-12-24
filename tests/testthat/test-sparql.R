@@ -324,3 +324,27 @@ test_that("fetch_pubchem_qlever handles empty and mismatched schemas", {
     "missing required column"
   )
 })
+
+test_that("query_sparql rejects results cut off by a server-side timeout", {
+  # WDQS answers 200, streams rows, then appends a Java stack trace.
+  trace <- c(
+    "java.util.concurrent.TimeoutException",
+    "\tat java.util.concurrent.FutureTask.get(FutureTask.java:205)",
+    "\tat java.lang.Thread.run(Thread.java:750)"
+  )
+  partial <- list(
+    c("structure,key", "Q1,K1", paste0("Q2,K", trace[1L]), trace[-1L]),
+    c("key", "K1", trace),
+    c("structure,key", "Q1,K1", paste0("Q2,\"K", trace[1L]), trace[-1L])
+  )
+  for (lines in partial) {
+    mock_fetch <- function(url, destfile, ...) {
+      writeLines(lines, destfile)
+      list(status_code = 200L, headers = list(), path = destfile)
+    }
+    expect_error(
+      query_sparql("Q", fallback_endpoint = NULL, fetcher = mock_fetch),
+      "incomplete"
+    )
+  }
+})
