@@ -154,7 +154,7 @@ validate_qid <- function(x) {
   if (!is.character(x)) {
     stop("`x` must be a character vector.", call. = FALSE)
   }
-  !is.na(x) & grepl("^Q[1-9][0-9]*$", x, perl = TRUE)
+  !is.na(x) & grepl("^Q[1-9][0-9]*\\z", x, perl = TRUE)
 }
 
 #' Validate Standard InChIKeys
@@ -173,7 +173,7 @@ validate_inchikey <- function(x) {
   if (!is.character(x)) {
     stop("`x` must be a character vector.", call. = FALSE)
   }
-  !is.na(x) & grepl("^[A-Z]{14}-[A-Z]{10}-[A-Z]$", x, perl = TRUE)
+  !is.na(x) & grepl("^[A-Z]{14}-[A-Z]{10}-[A-Z]\\z", x, perl = TRUE)
 }
 
 #' Validate InChI Strings
@@ -192,7 +192,7 @@ validate_inchi <- function(x) {
   if (!is.character(x)) {
     stop("`x` must be a character vector.", call. = FALSE)
   }
-  !is.na(x) & grepl("^InChI=1S?/[^[:space:]\"]+$", x, perl = TRUE)
+  !is.na(x) & grepl("^InChI=1S?/[^[:space:]\"]+\\z", x, perl = TRUE)
 }
 
 #' Validate External Chemical Database Identifiers
@@ -221,5 +221,8 @@ validate_external_id <- function(x, database, regex = NULL) {
     .assert_scalar_chr(regex, "regex")
     regex
   }
-  !is.na(x) & grepl(pattern, x, perl = TRUE)
+  # Registry patterns end in $, which PCRE also matches before a final LF.
+  !is.na(x) &
+    (!is.null(regex) | !endsWith(x, "\n")) &
+    grepl(pattern, x, perl = TRUE)
 }

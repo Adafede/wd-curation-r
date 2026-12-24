@@ -126,3 +126,14 @@ test_that("internal assertion helpers validate logicals and data frames", {
     "missing required column"
   )
 })
+
+test_that("a trailing newline cannot split an exported record", {
+  expect_false(validate_qid("Q42\n"))
+  expect_false(validate_inchikey("BSYNRYMUTXBXSQ-UHFFFAOYSA-N\n"))
+  expect_false(validate_inchi("InChI=1S/CH4/h1H4\n"))
+  expect_false(validate_external_id("2244\n", "pubchem"))
+  deps <- data.frame(qid = "Q42", external_id = "2244")
+  expect_error(format_ranker(deps, "pubchem", "Q1\n"), "reason_qid")
+  deps$qid <- "Q42\n"
+  expect_error(format_ranker(deps, "pubchem"), "QID")
+})
