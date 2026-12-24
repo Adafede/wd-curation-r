@@ -15,7 +15,8 @@ Character(1) SPARQL query string.
 }
 \description{
 Constructs a SPARQL query fetching existing Wikidata claims for the
-database property along with structure keys and statement reference keys.
+database property along with structure keys, statement reference keys, and
+statement ranks.
 }
 \examples{
 cat(build_claims_sparql("pubchem"))

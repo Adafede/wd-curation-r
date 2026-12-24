@@ -1,7 +1,8 @@
 #' Build a Wikidata Claims SPARQL Query for a Chemical Database
 #'
 #' Constructs a SPARQL query fetching existing Wikidata claims for the
-#' database property along with structure keys and statement reference keys.
+#' database property along with structure keys, statement reference keys, and
+#' statement ranks.
 #'
 #' @param database Character(1). Supported database key from
 #'   [wd_database_registry()].
@@ -30,7 +31,8 @@ build_claims_sparql <- function(database) {
     "PREFIX ps: <http://www.wikidata.org/prop/statement/>\n",
     "PREFIX pq: <http://www.wikidata.org/prop/qualifier/>\n",
     "PREFIX pr: <http://www.wikidata.org/prop/reference/>\n",
-    "SELECT ?structure ?external_id ?key ?statement ?statement_key",
+    "PREFIX wikibase: <http://wikiba.se/ontology#>\n",
+    "SELECT ?structure ?external_id ?key ?statement ?statement_key ?rank",
     mapping_select,
     " WHERE {\n",
     "    ?structure p:",
@@ -39,6 +41,7 @@ build_claims_sparql <- function(database) {
     "    ?statement ps:",
     spec$property,
     " ?external_id.\n",
+    "    ?statement wikibase:rank ?rank.\n",
     "    ?structure wdt:",
     spec$match_property,
     " ?key.\n",

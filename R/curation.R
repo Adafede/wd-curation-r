@@ -11,7 +11,8 @@
       external_id = character(),
       key = character(),
       statement_key = character(),
-      mapping_type = character()
+      mapping_type = character(),
+      rank = character()
     ))
   }
   mapping_val <- if ("mapping_type" %in% names(dt)) {
@@ -19,12 +20,18 @@
   } else {
     rep(NA_character_, nrow(dt))
   }
+  rank_val <- if ("rank" %in% names(dt)) {
+    sub("^.*#", "", as.character(dt[["rank"]]))
+  } else {
+    rep("NormalRank", nrow(dt))
+  }
   out <- .make_dt(
     structure = strip_wikidata_prefix(as.character(dt[["structure"]])),
     external_id = strip_wikidata_prefix(as.character(dt[["external_id"]])),
     key = trimws(as.character(dt[["key"]])),
     statement_key = trimws(as.character(dt[["statement_key"]])),
-    mapping_type = trimws(mapping_val)
+    mapping_type = trimws(mapping_val),
+    rank = rank_val
   )
   out[validate_qid(out[["structure"]])]
 }
@@ -83,7 +90,13 @@
   list(valid = valid_dt, invalid = invalid_dt)
 }
 
-.detect_conflicts <- function(additions, deprecations, claims, spec) {
+.detect_conflicts <- function(
+  additions,
+  rejected_additions,
+  deprecations,
+  claims,
+  spec
+) {
   empty_conflicts <- .make_dt(
     qid = character(),
     property = character(),
@@ -93,6 +106,17 @@
     conflict_type = character()
   )
   parts <- list()
+
+  if (nrow(rejected_additions) > 0L) {
+    parts[[length(parts) + 1L]] <- .make_dt(
+      qid = rejected_additions[["qid"]],
+      property = spec$property,
+      key = rejected_additions[["key"]],
+      external_id = rejected_additions[["id"]],
+      existing_id = rejected_additions[["id"]],
+      conflict_type = "existing_rejected_id"
+    )
+  }
 
   if (nrow(additions) > 0L && nrow(claims) > 0L) {
     claim_pairs <- unique(data.table::data.table(
@@ -127,6 +151,20 @@
   }
 
   if (nrow(additions) > 0L) {
+    id_counts <- unique(additions[, c("qid", "id"), with = FALSE])
+    multi_qids <- id_counts[["qid"]][duplicated(id_counts[["qid"]])]
+    multi <- additions[additions[["qid"]] %in% multi_qids]
+    if (nrow(multi) > 0L) {
+      parts[[length(parts) + 1L]] <- .make_dt(
+        qid = multi[["qid"]],
+        property = spec$property,
+        key = multi[["key"]],
+        external_id = multi[["id"]],
+        existing_id = NA_character_,
+        conflict_type = "multiple_new_ids"
+      )
+    }
+
     key_counts <- unique(additions[, c("qid", "key"), with = FALSE])
     dup_keys <- unique(key_counts[["key"]][duplicated(key_counts[["key"]])])
     if (length(dup_keys) > 0L) {
@@ -169,21 +207,47 @@
   out
 }
 
+# Standard and non-standard InChI(Key)s of one structure differ, so only keys of
+# the same kind can show that two structures are different.
+.is_standard_key <- function(keys, match_type) {
+  if (identical(match_type, "inchi")) {
+    startsWith(keys, "InChI=1S/")
+  } else {
+    substr(keys, 24L, 24L) == "S"
+  }
+}
+
 .classify_claims <- function(claims, spec) {
   has_stmt_key <- !is.na(claims[["statement_key"]]) &
     nzchar(claims[["statement_key"]])
   n_unreferenced_claims <- sum(!has_stmt_key)
   empty_claims <- claims[0L]
 
-  if (nrow(claims) == 0L || !any(has_stmt_key)) {
+  is_active <- !claims[["rank"]] %in% "DeprecatedRank"
+  is_exact <- if (isTRUE(spec$filter_mapping_type)) {
+    claims[["mapping_type"]] %in% c(NA_character_, "", "Q39893449")
+  } else {
+    rep(TRUE, nrow(claims))
+  }
+  accepted <- is_active & is_exact
+  # Pairs a curator deprecated or qualified as something else than exact match.
+  rejected_claims <- claims[!accepted][
+    !claims[accepted],
+    on = c("structure", "external_id")
+  ]
+  active_claims <- claims[is_active]
+
+  if (!any(has_stmt_key & is_active)) {
     return(list(
+      active_claims = active_claims,
+      rejected_claims = rejected_claims,
       valid_claims = empty_claims,
       deprecated_claims = empty_claims,
       n_unreferenced_claims = n_unreferenced_claims
     ))
   }
 
-  ref_claims <- claims[has_stmt_key]
+  ref_claims <- claims[has_stmt_key & is_active]
   struct_keys <- unique(claims[, c("structure", "key"), with = FALSE])
   valid_idx <- ref_claims[
     struct_keys,
@@ -210,60 +274,51 @@
     deprecated_claims <- ref_claims
   }
 
-  if (isTRUE(spec$filter_mapping_type) && nrow(deprecated_claims) > 0L) {
-    mt <- deprecated_claims[["mapping_type"]]
-    mt_ok <- is.na(mt) | !nzchar(mt) | mt == "Q39893449"
-    deprecated_claims <- deprecated_claims[mt_ok]
-  }
+  deprecated_claims <- deprecated_claims[
+    !rejected_claims,
+    on = c("structure", "external_id")
+  ]
+  item_keys <- deprecated_claims[["key"]]
+  ref_keys <- deprecated_claims[["statement_key"]]
+  comparable <- .validate_key(item_keys, spec$match_type) &
+    .validate_key(ref_keys, spec$match_type) &
+    .is_standard_key(item_keys, spec$match_type) ==
+      .is_standard_key(ref_keys, spec$match_type)
+  deprecated_claims <- deprecated_claims[comparable]
 
   list(
+    active_claims = active_claims,
+    rejected_claims = rejected_claims,
     valid_claims = valid_claims,
     deprecated_claims = deprecated_claims,
     n_unreferenced_claims = n_unreferenced_claims
   )
 }
 
-.compute_additions <- function(ext_valid, valid_claims, structs, match_mode) {
-  empty_additions <- .make_dt(
-    qid = character(),
-    id = character(),
-    key = character()
-  )
-  if (nrow(ext_valid) == 0L || nrow(structs) == 0L) {
-    return(empty_additions)
-  }
-
-  if (nrow(valid_claims) == 0L) {
-    cand <- ext_valid
-  } else if (identical(match_mode, "key")) {
-    vc_keys <- unique(valid_claims[, "key", with = FALSE])
-    cand <- ext_valid[!vc_keys, on = "key"]
-  } else {
-    vc_pairs <- unique(valid_claims[, c("external_id", "key"), with = FALSE])
-    cand <- ext_valid[!vc_pairs, on = c(id = "external_id", key = "key")]
-  }
-
-  if (nrow(cand) == 0L) {
-    return(empty_additions)
-  }
-
+.match_items <- function(ext_valid, structs) {
   joined <- structs[
-    cand,
+    ext_valid,
     on = "key",
     nomatch = NULL,
     allow.cartesian = TRUE
   ]
-  if (nrow(joined) == 0L) {
-    return(empty_additions)
-  }
-
   data.table::setnames(joined, "structure", "qid")
   data.table::setcolorder(joined, c("qid", "id", "key"))
   data.table::setorderv(joined, c("qid", "id", "key"))
   joined
 }
 
-.compute_deprecations <- function(deprecated_claims) {
+.compute_additions <- function(matches, valid_claims, match_mode) {
+  # `statement_key` is the structure a claim was matched on; `key` also lists
+  # the other structure keys of the same item.
+  if (identical(match_mode, "key")) {
+    matches[!valid_claims, on = c(key = "statement_key")]
+  } else {
+    matches[!valid_claims, on = c(id = "external_id", key = "statement_key")]
+  }
+}
+
+.compute_deprecations <- function(deprecated_claims, matches) {
   empty_deprecations <- data.table::data.table(
     qid = character(),
     external_id = character()
@@ -283,6 +338,11 @@
     qid = deprecated_claims[["structure"]][dep_ok],
     external_id = deprecated_claims[["external_id"]][dep_ok]
   ))
+  # An ID the source still assigns to the item's structure is confirmed.
+  deprecations <- deprecations[
+    !matches,
+    on = c(qid = "qid", external_id = "id")
+  ]
   data.table::setorderv(deprecations, c("qid", "external_id"))
   deprecations
 }
@@ -295,7 +355,9 @@
 #'
 #' @param external_data Data frame or `data.table` with columns `id` and `key`.
 #' @param wd_claims Data frame or `data.table` with columns `structure`,
-#'   `external_id`, `key`, `statement_key` (and optional `mapping_type`).
+#'   `external_id`, `key`, `statement_key` (and optional `mapping_type` and
+#'   `rank`). Statements at deprecated rank never count as valid claims, are
+#'   not deprecated again, and block re-adding the same ID to the item.
 #' @param wd_structures Data frame or `data.table` with columns `structure` and
 #'   `key`.
 #' @param database Character(1). Supported database key.
@@ -304,8 +366,10 @@
 #'   when the exact `(id, key)` pair is already present.
 #' @param conflict_policy Character(1). `"report"` (default) emits all planned
 #'   additions alongside the `conflicts` table; `"exclude"` withholds additions
-#'   involved in `existing_different_id` or `ambiguous_key_multiple_qids`
-#'   conflicts while still reporting them.
+#'   involved in `existing_different_id`, `multiple_new_ids`, or
+#'   `ambiguous_key_multiple_qids` conflicts while still reporting them. IDs
+#'   that the item already holds at deprecated rank or as an inexact mapping
+#'   are always withheld and reported as `existing_rejected_id`.
 #'
 #' @return An object of class `"wd_curation_plan"` containing `database`,
 #'   `property`, `conflict_policy`, `additions`, `deprecations`,
@@ -344,17 +408,22 @@ plan_curation <- function(
   structs <- .normalize_structures(wd_structures, spec)
 
   classified <- .classify_claims(claims, spec)
-  additions <- .compute_additions(
-    ext_valid = ext_valid,
+  matches <- .match_items(ext_valid, structs)
+  candidates <- .compute_additions(
+    matches = matches,
     valid_claims = classified$valid_claims,
-    structs = structs,
     match_mode = match_mode
   )
-  deprecations <- .compute_deprecations(classified$deprecated_claims)
+  additions <- candidates[
+    !classified$rejected_claims,
+    on = c(qid = "structure", id = "external_id")
+  ]
+  deprecations <- .compute_deprecations(classified$deprecated_claims, matches)
   conflicts <- .detect_conflicts(
     additions = additions,
+    rejected_additions = candidates[!additions, on = c("qid", "id", "key")],
     deprecations = deprecations,
-    claims = claims,
+    claims = classified$active_claims,
     spec = spec
   )
 
@@ -364,7 +433,11 @@ plan_curation <- function(
       nrow(additions) > 0L &&
       nrow(conflicts) > 0L
   ) {
-    excl_types <- c("existing_different_id", "ambiguous_key_multiple_qids")
+    excl_types <- c(
+      "existing_different_id",
+      "multiple_new_ids",
+      "ambiguous_key_multiple_qids"
+    )
     excl <- unique(conflicts[
       conflicts[["conflict_type"]] %in% excl_types,
       c("qid", "external_id", "key"),

@@ -2,6 +2,7 @@ test_that("SPARQL builders include expected properties and optional mapping", {
   q_pub <- build_claims_sparql("pubchem")
   expect_true(grepl("p:P662", q_pub, fixed = TRUE))
   expect_true(grepl("wdt:P235", q_pub, fixed = TRUE))
+  expect_true(grepl("wikibase:rank ?rank", q_pub, fixed = TRUE))
   expect_false(grepl("pq:P4390", q_pub, fixed = TRUE))
 
   q_chebi <- build_claims_sparql("chebi")

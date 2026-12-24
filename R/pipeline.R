@@ -33,8 +33,9 @@
 #' @param refresh Logical(1). Re-download cached upstream files even when
 #'   already present in `cache_dir` (default `FALSE`).
 #' @param wd_claims Optional pre-fetched claims `data.frame` or `data.table`
-#'   (columns `structure`, `external_id`, `key`, `statement_key`) bypassing
-#'   [build_claims_sparql()] when non-`NULL`.
+#'   (columns `structure`, `external_id`, `key`, `statement_key`, and optional
+#'   `mapping_type` and `rank`) bypassing [build_claims_sparql()] when
+#'   non-`NULL`.
 #' @param wd_structures Optional pre-fetched structures `data.frame` or
 #'   `data.table` (columns `structure`, `key`) bypassing
 #'   [build_structures_sparql()] when non-`NULL`.
