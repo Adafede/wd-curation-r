@@ -504,7 +504,7 @@ query_sparql <- function(
 #' @param inchikeys Character vector of candidate InChIKeys.
 #' @param endpoint Character(1). QLever PubChem SPARQL endpoint URL.
 #' @param chunk_size Integer(1). Initial batch size per query (default
-#'   `50000L`).
+#'   `25000L`).
 #' @param min_chunk_size Integer(1). Minimum chunk size below which failing
 #'   chunks abort instead of bisecting (default `1000L`).
 #' @param timeout Numeric(1). Request timeout in seconds (default `600`).
@@ -524,7 +524,7 @@ query_sparql <- function(
 fetch_pubchem_qlever <- function(
   inchikeys,
   endpoint = "https://qlever.dev/api/pubchem",
-  chunk_size = 50000L,
+  chunk_size = 25000L,
   min_chunk_size = 1000L,
   timeout = 600,
   max_retries = 3L,
@@ -543,7 +543,11 @@ fetch_pubchem_qlever <- function(
   backoff_base <- .assert_nonneg_num(backoff_base, "backoff_base")
   min_delay <- .assert_nonneg_num(min_delay, "min_delay")
 
-  keys <- unique(inchikeys[validate_inchikey(inchikeys)])
+  # Sorted keys keep each chunk within a small part of the server's index.
+  keys <- sort(
+    unique(inchikeys[validate_inchikey(inchikeys)]),
+    method = "radix"
+  )
   empty_dt <- .make_dt(id = character(), key = character())
   if (length(keys) == 0L) {
     return(empty_dt)
@@ -552,13 +556,12 @@ fetch_pubchem_qlever <- function(
   fetch_chunk <- function(chunk_keys) {
     sparql <- paste0(
       "PREFIX vocab: <http://rdf.ncbi.nlm.nih.gov/pubchem/vocabulary#>\n",
-      "PREFIX dcterms: <http://purl.org/dc/terms/>\n",
       "SELECT ?cid ?inchikey WHERE {\n",
-      "  VALUES ?inchikey {\n",
-      paste0('    "', chunk_keys, '"', collapse = "\n"),
-      "\n  }\n",
-      "  ?cpd dcterms:identifier ?cid ;\n",
-      "       vocab:inchikey ?inchikey .\n",
+      "  VALUES ?inchikey { ",
+      paste0('"', chunk_keys, '"', collapse = " "),
+      " }\n",
+      "  ?cpd vocab:inchikey ?inchikey .\n",
+      '  BIND(STRAFTER(STR(?cpd), "/compound/CID") AS ?cid)\n',
       "}\n"
     )
     dt <- query_sparql(
