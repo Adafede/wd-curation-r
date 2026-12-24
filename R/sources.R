@@ -158,6 +158,24 @@ download_source <- function(
   dest
 }
 
+.fread_complete <- function(...) {
+  state <- new.env(parent = emptyenv())
+  # An error raised inside fread() would corrupt the next fread() call.
+  dt <- withCallingHandlers(
+    data.table::fread(...),
+    warning = function(w) {
+      if (grepl("Stopped early|Discarded", conditionMessage(w))) {
+        state$problem <- conditionMessage(w)
+        invokeRestart("muffleWarning")
+      }
+    }
+  )
+  if (!is.null(state$problem)) {
+    stop("Table is incomplete or malformed: ", state$problem, call. = FALSE)
+  }
+  dt
+}
+
 .fread_source <- function(path, select = NULL) {
   read_path <- path
   if (.is_gzip_file(path) || grepl("\\.gz$", path, ignore.case = TRUE)) {
@@ -166,14 +184,14 @@ download_source <- function(
     .decompress_gzip_to(path, read_path)
   }
   if (is.null(select)) {
-    data.table::fread(
+    .fread_complete(
       file = read_path,
       showProgress = FALSE,
       data.table = TRUE,
       colClasses = "character"
     )
   } else {
-    data.table::fread(
+    .fread_complete(
       file = read_path,
       select = select,
       showProgress = FALSE,

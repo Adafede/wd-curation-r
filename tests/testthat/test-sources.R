@@ -624,3 +624,18 @@ test_that("read_external_source reads gzipped files with or without .gz", {
   expect_identical(res_no_ext$id, "15660")
   expect_identical(res_no_ext$key, "InChI=1S/CH4/h1H4")
 })
+
+test_that("a source table that cannot be read to its end is an error", {
+  src <- tempfile(fileext = ".tsv")
+  on.exit(unlink(src), add = TRUE)
+  rows <- c(
+    "npaid\tcompound_inchikey",
+    "NPA021207\tBSYNRYMUTXBXSQ-UHFFFAOYSA-N",
+    "NPA021208",
+    "NPA021209\tRYYVLZVUVIJVGH-UHFFFAOYSA-N"
+  )
+  for (lines in list(rows, rows[1:3])) {
+    writeLines(lines, src)
+    expect_error(read_external_source("npatlas", path = src), "incomplete")
+  }
+})
