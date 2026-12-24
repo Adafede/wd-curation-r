@@ -530,9 +530,12 @@ read_external_source <- function(
         dir.create(cache_dir, recursive = TRUE)
       }
       cache_path <- file.path(cache_dir, paste0(spec$database, ext))
+      url_path <- paste0(cache_path, ".url")
       f_size <- file.info(cache_path)$size
       needs_fetch <- isTRUE(refresh) ||
         !file.exists(cache_path) ||
+        !file.exists(url_path) ||
+        !identical(readLines(url_path), target) ||
         is.na(f_size) ||
         f_size <= 0
       if (needs_fetch) {
@@ -550,12 +553,11 @@ read_external_source <- function(
           backoff_base = backoff_base,
           fetcher = fetcher
         )
-        if (file.exists(cache_path)) {
-          unlink(cache_path)
-        }
+        unlink(c(cache_path, url_path))
         if (!file.rename(tmp_path, cache_path)) {
           stop("Failed to write cached source: ", cache_path, call. = FALSE)
         }
+        writeLines(target, url_path)
       }
       local_path <- cache_path
     } else {
