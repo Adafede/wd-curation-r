@@ -39,7 +39,7 @@ columns (default \code{TRUE}).}
 (default \code{3L}).}
 
 \item{backoff_base}{Numeric(1). Base exponential backoff in seconds
-(default \code{1}).}
+(default \code{1}), multiplied by 60 for HTTP 429 without \code{Retry-After}.}
 
 \item{min_delay}{Numeric(1). Minimum delay in seconds before each HTTP call
 (default \code{0}).}

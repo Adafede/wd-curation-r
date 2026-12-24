@@ -111,7 +111,7 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
   )
 }
 
-.retry_delay_seconds <- function(headers, attempt, backoff_base) {
+.retry_delay_seconds <- function(headers, attempt, backoff_base, status) {
   if (!is.null(headers) && length(headers) > 0L) {
     names_lower <- tolower(names(headers))
     ra_idx <- match("retry-after", names_lower)
@@ -122,7 +122,9 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
       }
     }
   }
-  backoff_base * (2^(attempt - 1L))
+  # Rate limit windows last about a minute, unlike most transient errors.
+  first_delay <- if (identical(status, 429L)) 60 else 1
+  first_delay * backoff_base * (2^(attempt - 1L))
 }
 
 .sleep_seconds <- function(seconds) {
@@ -211,7 +213,12 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
       c(429L, 500L, 502L, 503L, 504L) &&
       !.reports_server_timeout(destfile)
     if (retryable && attempt < max_retries) {
-      delay <- .retry_delay_seconds(res$headers, attempt, backoff_base)
+      delay <- .retry_delay_seconds(
+        res$headers,
+        attempt,
+        backoff_base,
+        status
+      )
       .sleep_seconds(delay)
       next
     }
@@ -434,7 +441,7 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
 #' @param max_retries Integer(1). Maximum attempts per endpoint/format request
 #'   (default `3L`).
 #' @param backoff_base Numeric(1). Base exponential backoff in seconds
-#'   (default `1`).
+#'   (default `1`), multiplied by 60 for HTTP 429 without `Retry-After`.
 #' @param min_delay Numeric(1). Minimum delay in seconds before each HTTP call
 #'   (default `0`).
 #' @param fetcher Optional function `(url, destfile, headers, timeout, post,
