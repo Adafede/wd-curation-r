@@ -102,6 +102,14 @@
   is.na(x) | grepl("[\"|\r\n\t]", x, perl = TRUE)
 }
 
+.validate_key <- function(keys, match_type) {
+  if (identical(match_type, "inchi")) {
+    validate_inchi(keys)
+  } else {
+    validate_inchikey(keys)
+  }
+}
+
 .make_dt <- function(...) {
   cols <- list(...)
   lens <- lengths(cols)

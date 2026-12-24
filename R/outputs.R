@@ -62,12 +62,7 @@ format_quickstatements <- function(additions, database) {
     )
   }
 
-  key_valid <- if (identical(spec$match_type, "inchi")) {
-    validate_inchi(keys)
-  } else {
-    validate_inchikey(keys)
-  }
-  bad_key <- !key_valid | .has_unsafe_qs_chars(keys)
+  bad_key <- !.validate_key(keys, spec$match_type) | .has_unsafe_qs_chars(keys)
   if (any(bad_key)) {
     bad_sample <- keys[bad_key][seq_len(min(sum(bad_key), 3L))]
     stop(

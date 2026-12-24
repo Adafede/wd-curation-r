@@ -43,11 +43,7 @@
     structure = strip_wikidata_prefix(as.character(dt[["structure"]])),
     key = trimws(as.character(dt[["key"]]))
   )
-  key_ok <- if (identical(spec$match_type, "inchi")) {
-    validate_inchi(out[["key"]])
-  } else {
-    validate_inchikey(out[["key"]])
-  }
+  key_ok <- .validate_key(out[["key"]], spec$match_type)
   unique(out[validate_qid(out[["structure"]]) & key_ok])
 }
 
@@ -67,12 +63,7 @@
   ids <- trimws(as.character(dt[["id"]]))
   keys <- trimws(as.character(dt[["key"]]))
   id_ok <- validate_external_id(ids, spec$database) & !.has_unsafe_qs_chars(ids)
-  key_ok <- if (identical(spec$match_type, "inchi")) {
-    validate_inchi(keys)
-  } else {
-    validate_inchikey(keys)
-  }
-  key_ok <- key_ok & !.has_unsafe_qs_chars(keys)
+  key_ok <- .validate_key(keys, spec$match_type) & !.has_unsafe_qs_chars(keys)
 
   valid_mask <- id_ok & key_ok
   reason <- character(length(ids))
