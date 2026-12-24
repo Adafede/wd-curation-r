@@ -7,7 +7,7 @@
 fetch_pubchem_qlever(
   inchikeys,
   endpoint = "https://qlever.dev/api/pubchem",
-  chunk_size = 50000L,
+  chunk_size = 25000L,
   min_chunk_size = 1000L,
   timeout = 600,
   max_retries = 3L,
@@ -22,7 +22,7 @@ fetch_pubchem_qlever(
 \item{endpoint}{Character(1). QLever PubChem SPARQL endpoint URL.}
 
 \item{chunk_size}{Integer(1). Initial batch size per query (default
-\code{50000L}).}
+\code{25000L}).}
 
 \item{min_chunk_size}{Integer(1). Minimum chunk size below which failing
 chunks abort instead of bisecting (default \code{1000L}).}
@@ -45,7 +45,8 @@ A \code{data.table} with columns \code{id} (PubChem CID) and \code{key} (InChIKe
 }
 \description{
 Queries the QLever PubChem RDF endpoint in chunks, automatically bisecting
-failing chunks down to \code{min_chunk_size}.
+failing chunks down to \code{min_chunk_size}. Stops at once when the endpoint
+still answers HTTP 429 after \code{max_retries} attempts.
 }
 \examples{
 fetch_pubchem_qlever(character())

@@ -132,6 +132,25 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
   invisible(NULL)
 }
 
+# Signals a failure that asking for another result format cannot fix.
+.stop_request <- function(..., status = NA_integer_) {
+  stop(errorCondition(
+    paste0(...),
+    class = "wd_request_error",
+    status = status
+  ))
+}
+
+.reports_server_timeout <- function(path) {
+  file.exists(path) &&
+    any(grepl(
+      "TimeoutException",
+      readLines(path, warn = FALSE),
+      fixed = TRUE,
+      useBytes = TRUE
+    ))
+}
+
 .perform_fetch_with_retry <- function(
   url,
   destfile,
@@ -145,7 +164,7 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
   fetcher = NULL
 ) {
   fetch_fn <- if (is.null(fetcher)) .curl_fetch_to_disk else fetcher
-  last_err <- NULL
+  shown_url <- sub("[?&]query=.*$", "", url)
 
   for (attempt in seq_len(max_retries)) {
     .sleep_seconds(min_delay)
@@ -162,19 +181,17 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
     )
 
     if (inherits(res, "error")) {
-      last_err <- conditionMessage(res)
       if (attempt < max_retries) {
         .sleep_seconds(backoff_base * (2^(attempt - 1L)))
         next
       }
-      stop(
+      .stop_request(
         "Request to ",
-        url,
+        shown_url,
         " failed after ",
         max_retries,
         " attempt(s): ",
-        last_err,
-        call. = FALSE
+        conditionMessage(res)
       )
     }
 
@@ -190,7 +207,9 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
       return(res)
     }
 
-    retryable <- status %in% c(429L, 500L, 502L, 503L, 504L)
+    retryable <- status %in%
+      c(429L, 500L, 502L, 503L, 504L) &&
+      !.reports_server_timeout(destfile)
     if (retryable && attempt < max_retries) {
       delay <- .retry_delay_seconds(res$headers, attempt, backoff_base)
       .sleep_seconds(delay)
@@ -203,13 +222,13 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
     } else {
       ""
     }
-    stop(
+    .stop_request(
       "HTTP ",
       status,
       " from ",
-      url,
+      shown_url,
       if (nzchar(snippet)) paste0(": ", snippet) else "",
-      call. = FALSE
+      status = status
     )
   }
 }
@@ -244,7 +263,7 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
     )
   }
   if (.ends_with_stack_trace(path)) {
-    stop("SPARQL endpoint returned an incomplete result.", call. = FALSE)
+    .stop_request("SPARQL endpoint returned an incomplete result.")
   }
   invisible(TRUE)
 }
@@ -361,6 +380,9 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
       fetcher = fetcher
     ),
     error = function(e_csv) {
+      if (inherits(e_csv, "wd_request_error") && !e_csv$status %in% 406L) {
+        stop(e_csv)
+      }
       tryCatch(
         .execute_sparql_request(
           sparql_query = sparql_query,
@@ -395,9 +417,10 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
 
 #' Execute a SPARQL Query with Retry and Endpoint Fallback
 #'
-#' Queries a SPARQL endpoint expecting CSV (falling back to TSV when CSV fails),
-#' handles HTTP rate limits and transient errors with exponential backoff, and
-#' falls back to `fallback_endpoint` via POST when configured.
+#' Queries a SPARQL endpoint expecting CSV (falling back to TSV when the CSV
+#' response is unusable), handles HTTP rate limits and transient errors with
+#' exponential backoff, and falls back to `fallback_endpoint` via POST when
+#' configured.
 #'
 #' @param sparql_query Character(1). SPARQL query string.
 #' @param endpoint Character(1). Primary SPARQL endpoint URL.
@@ -470,7 +493,7 @@ query_sparql <- function(
       has_fb <- !is.null(fallback_endpoint) &&
         !identical(endpoint, fallback_endpoint)
       if (!has_fb) {
-        stop(conditionMessage(e_primary), call. = FALSE)
+        stop(e_primary)
       }
       warning(
         "Primary SPARQL endpoint failed (",
@@ -499,7 +522,8 @@ query_sparql <- function(
 #' Fetch PubChem CIDs for InChIKeys via QLever
 #'
 #' Queries the QLever PubChem RDF endpoint in chunks, automatically bisecting
-#' failing chunks down to `min_chunk_size`.
+#' failing chunks down to `min_chunk_size`. Stops at once when the endpoint
+#' still answers HTTP 429 after `max_retries` attempts.
 #'
 #' @param inchikeys Character vector of candidate InChIKeys.
 #' @param endpoint Character(1). QLever PubChem SPARQL endpoint URL.
@@ -595,7 +619,7 @@ fetch_pubchem_qlever <- function(
       fetch_chunk(chunk_keys),
       error = function(e) {
         n <- length(chunk_keys)
-        if (n <= min_chunk_size || n <= 1L) {
+        if (n <= min_chunk_size || n <= 1L || identical(e$status, 429L)) {
           stop(e)
         }
         split_at <- as.integer(ceiling(n / 2))
