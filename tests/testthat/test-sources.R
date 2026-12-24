@@ -639,3 +639,28 @@ test_that("a source table that cannot be read to its end is an error", {
     expect_error(read_external_source("npatlas", path = src), "incomplete")
   }
 })
+
+test_that("the cache does not serve one URL's file for another URL", {
+  cache_d <- tempfile("wd_cache_url_")
+  on.exit(unlink(cache_d, recursive = TRUE), add = TRUE)
+  fetch_release <- function(release) {
+    read_external_source(
+      "npatlas",
+      path = paste0("https://example.org/", release, ".tsv"),
+      cache_dir = cache_d,
+      fetcher = function(url, destfile, ...) {
+        id <- sub(".tsv", "", basename(url), fixed = TRUE)
+        writeLines(
+          c(
+            "npaid\tcompound_inchikey",
+            paste0(id, "\tBSYNRYMUTXBXSQ-UHFFFAOYSA-N")
+          ),
+          destfile
+        )
+        list(status_code = 200L, headers = list(), path = destfile)
+      }
+    )$id
+  }
+  expect_identical(fetch_release("NPA000001"), "NPA000001")
+  expect_identical(fetch_release("NPA000002"), "NPA000002")
+})
