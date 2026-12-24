@@ -514,3 +514,28 @@ test_that("plan_curation scales to 50k rows and matches naive reference", {
   expect_true("ambiguous_key_multiple_qids" %in% plan$conflicts$conflict_type)
   expect_true("deprecated_statement_mismatch" %in% plan$conflicts$conflict_type)
 })
+
+test_that("Ranker cannot deprecate a supported ID via a second reference", {
+  key <- "BSYNRYMUTXBXSQ-UHFFFAOYSA-N"
+  other <- "RYYVLZVUVIJVGH-UHFFFAOYSA-N"
+  claims <- data.frame(
+    structure = c("Q18216", "Q18216", "Q18216", "Q10"),
+    external_id = c("2244", "2244", "9999", "2244"),
+    key = key,
+    statement_key = c(other, key, other, other)
+  )
+  plan <- plan_curation(
+    data.frame(id = "2244", key = key),
+    claims,
+    data.frame(structure = "Q18216", key = key),
+    "pubchem"
+  )
+  expect_equal(nrow(plan$additions), 0L)
+  expect_identical(
+    plan$ranker$ranker,
+    c(
+      'Q10|P662|"2244"|R-|P2241|Q25895909',
+      'Q18216|P662|"9999"|R-|P2241|Q25895909'
+    )
+  )
+})

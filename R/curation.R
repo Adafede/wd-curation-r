@@ -207,15 +207,13 @@
   }
 
   if (nrow(valid_claims) > 0L) {
-    valid_keys <- unique(
-      valid_claims[,
-        c("structure", "external_id", "statement_key"),
-        with = FALSE
-      ]
+    # Ranker targets an item and ID, not an individual reference.
+    valid_pairs <- unique(
+      valid_claims[, c("structure", "external_id"), with = FALSE]
     )
     deprecated_claims <- ref_claims[
-      !valid_keys,
-      on = c("structure", "external_id", "statement_key")
+      !valid_pairs,
+      on = c("structure", "external_id")
     ]
   } else {
     deprecated_claims <- ref_claims
