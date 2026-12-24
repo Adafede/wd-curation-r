@@ -6,13 +6,15 @@
 #'
 #' @param database Character(1). Supported database key from
 #'   [wd_database_registry()].
+#' @param key_from,key_to Optional character(1) bounds restricting the query to
+#'   structure keys from `key_from` up to, but excluding, `key_to`.
 #'
 #' @return Character(1) SPARQL query string.
 #' @export
 #'
 #' @examples
 #' cat(build_claims_sparql("pubchem"))
-build_claims_sparql <- function(database) {
+build_claims_sparql <- function(database, key_from = NULL, key_to = NULL) {
   spec <- wd_database_spec(database)
   mapping_select <- if (isTRUE(spec$filter_mapping_type)) {
     " ?mapping_type"
@@ -45,6 +47,8 @@ build_claims_sparql <- function(database) {
     "    ?structure wdt:",
     spec$match_property,
     " ?key.\n",
+    if (!is.null(key_from)) sprintf('    FILTER(?key >= "%s")\n', key_from),
+    if (!is.null(key_to)) sprintf('    FILTER(?key < "%s")\n', key_to),
     mapping_opt,
     "\n    OPTIONAL {\n",
     "      ?statement prov:wasDerivedFrom [\n",
@@ -219,6 +223,9 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
         backoff_base,
         status
       )
+      if (delay >= 60) {
+        message("HTTP ", status, " from ", shown_url, "; waiting ", delay, " s")
+      }
       .sleep_seconds(delay)
       next
     }

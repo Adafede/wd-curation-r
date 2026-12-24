@@ -644,3 +644,54 @@ test_that("CLI --continue-on-error isolates per-DB failures in multi-DB runs", {
   expect_true(is.na(unknown_res$summary$property[2L]))
   expect_identical(names(unknown_res$plans), "npatlas")
 })
+
+test_that("claims too large for one query are fetched in key ranges", {
+  keys <- c(
+    "BSYNRYMUTXBXSQ-UHFFFAOYSA-N",
+    "HMFHBZSHGGEWLO-SOOFDHNKSA-N",
+    "RYYVLZVUVIJVGH-UHFFFAOYSA-N",
+    "ZKHQWZAMYRWXGA-KQYNXXCUSA-N"
+  )
+  ids <- as.character(seq_along(keys))
+  bound <- function(query, operator) {
+    pattern <- paste0(".*key ", operator, ' "([A-Z])".*')
+    if (grepl(pattern, query)) sub(pattern, "\\1", query) else NA
+  }
+  state <- new.env(parent = emptyenv())
+  state$primary <- 0L
+  mock_fetch <- function(url, destfile, post, postfields, ...) {
+    if (!post) {
+      state$primary <- state$primary + 1L
+      writeLines(c("Q", "java.util.concurrent.TimeoutException"), destfile)
+      return(list(status_code = 500L, headers = list(), path = destfile))
+    }
+    query <- gsub("\n", " ", curl::curl_unescape(postfields), fixed = TRUE)
+    if (grepl("VALUES", query, fixed = TRUE)) {
+      writeLines(c("cid,inchikey", paste(ids, keys, sep = ",")), destfile)
+    } else {
+      from <- bound(query, ">=")
+      to <- bound(query, "<")
+      hit <- (is.na(from) | keys >= from) & (is.na(to) | keys < to)
+      writeLines(
+        c(
+          "structure,external_id,key,statement,statement_key,rank",
+          sprintf("Q%s,%s,%s,s,%s,NormalRank", ids, ids, keys, keys)[hit]
+        ),
+        destfile
+      )
+    }
+    list(status_code = 200L, headers = list(), path = destfile)
+  }
+  expect_warning(
+    plan <- curate_database(
+      "pubchem",
+      wd_structures = data.frame(structure = paste0("Q", ids), key = keys),
+      write = FALSE,
+      fetcher = mock_fetch
+    ),
+    "retrying fallback"
+  )
+  expect_equal(state$primary, 1L)
+  expect_equal(plan$summary$n_wd_claims, 4L)
+  expect_equal(plan$summary$n_additions, 0L)
+})
