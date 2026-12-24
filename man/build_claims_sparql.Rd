@@ -4,11 +4,14 @@
 \alias{build_claims_sparql}
 \title{Build a Wikidata Claims SPARQL Query for a Chemical Database}
 \usage{
-build_claims_sparql(database)
+build_claims_sparql(database, key_from = NULL, key_to = NULL)
 }
 \arguments{
 \item{database}{Character(1). Supported database key from
 \code{\link[=wd_database_registry]{wd_database_registry()}}.}
+
+\item{key_from, key_to}{Optional character(1) bounds restricting the query to
+structure keys from \code{key_from} up to, but excluding, \code{key_to}.}
 }
 \value{
 Character(1) SPARQL query string.

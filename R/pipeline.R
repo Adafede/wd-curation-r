@@ -1,3 +1,53 @@
+# Claims of the largest databases exceed the time limit of either endpoint when
+# fetched whole. The fallback endpoint can filter on the key, so it is asked for
+# parts of similar size.
+.fetch_claims <- function(spec, endpoint, fallback_endpoint, ...) {
+  tryCatch(
+    query_sparql(
+      sparql_query = build_claims_sparql(spec$database),
+      endpoint = endpoint,
+      fallback_endpoint = NULL,
+      ...
+    ),
+    error = function(e) {
+      if (
+        is.null(fallback_endpoint) || identical(endpoint, fallback_endpoint)
+      ) {
+        stop(e)
+      }
+      warning(
+        "Primary SPARQL endpoint failed (",
+        conditionMessage(e),
+        "); retrying fallback ",
+        fallback_endpoint,
+        ".",
+        call. = FALSE
+      )
+      bounds <- if (identical(spec$match_type, "inchikey")) {
+        c("H", "N", "U")
+      }
+      parts <- Map(
+        function(key_from, key_to) {
+          query_sparql(
+            sparql_query = build_claims_sparql(
+              spec$database,
+              key_from = key_from,
+              key_to = key_to
+            ),
+            endpoint = fallback_endpoint,
+            fallback_endpoint = NULL,
+            post = TRUE,
+            ...
+          )
+        },
+        c(list(NULL), bounds),
+        c(bounds, list(NULL))
+      )
+      data.table::rbindlist(parts, use.names = TRUE)
+    }
+  )
+}
+
 #' Run the End-to-End Wikidata Curation Pipeline for One Database
 #'
 #' Queries existing Wikidata claims and structures, loads and validates the
@@ -108,8 +158,8 @@ curate_database <- function(
   }
 
   if (is.null(wd_claims)) {
-    wd_claims <- query_sparql(
-      sparql_query = build_claims_sparql(spec$database),
+    wd_claims <- .fetch_claims(
+      spec,
       endpoint = endpoint,
       fallback_endpoint = fallback_endpoint,
       timeout = timeout,
