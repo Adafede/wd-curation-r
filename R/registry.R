@@ -193,7 +193,7 @@ wd_database_registry <- function() {
       NA_integer_,
       NA_integer_,
       NA_integer_,
-      50000L,
+      25000L,
       NA_integer_,
       NA_integer_,
       NA_integer_

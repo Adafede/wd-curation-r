@@ -349,3 +349,25 @@ test_that("query_sparql rejects results cut off by a server-side timeout", {
     )
   }
 })
+
+test_that("PubChem chunks hold neighbouring keys and avoid the CID join", {
+  keys <- c(
+    "ZKHQWZAMYRWXGA-KQYNXXCUSA-N",
+    "BSYNRYMUTXBXSQ-UHFFFAOYSA-N",
+    "RYYVLZVUVIJVGH-UHFFFAOYSA-N"
+  )
+  state <- new.env(parent = emptyenv())
+  state$queries <- character()
+  fetch_pubchem_qlever(
+    keys,
+    chunk_size = 2L,
+    fetcher = function(url, destfile, postfields, ...) {
+      state$queries <- c(state$queries, curl::curl_unescape(postfields))
+      writeLines("cid,inchikey", destfile)
+      list(status_code = 200L, headers = list(), path = destfile)
+    }
+  )
+  expect_match(state$queries[1L], paste(keys[2L], keys[3L], sep = '" "'))
+  expect_match(state$queries[2L], keys[1L], fixed = TRUE)
+  expect_false(any(grepl("dcterms:identifier", state$queries, fixed = TRUE)))
+})
