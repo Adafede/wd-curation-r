@@ -116,18 +116,26 @@ build_structures_sparql <- function(match_type = c("inchikey", "inchi")) {
 }
 
 .retry_delay_seconds <- function(headers, attempt, backoff_base, status) {
+  rate_limited <- identical(status, 429L)
   if (!is.null(headers) && length(headers) > 0L) {
     names_lower <- tolower(names(headers))
     ra_idx <- match("retry-after", names_lower)
     if (!is.na(ra_idx)) {
       raw_ra <- trimws(as.character(headers[[ra_idx]]))[1L]
       if (grepl("^[0-9]+(\\.[0-9]+)?$", raw_ra, perl = TRUE)) {
-        return(as.numeric(raw_ra))
+        # QLever can keep answering "retry in 1 s" while its budget is spent, so
+        # a repeated refusal waits at least a full rate limit window.
+        min_wait <- if (rate_limited && attempt > 1L) {
+          60 * backoff_base * (2^(attempt - 2L))
+        } else {
+          0
+        }
+        return(max(as.numeric(raw_ra), min_wait))
       }
     }
   }
   # Rate limit windows last about a minute, unlike most transient errors.
-  first_delay <- if (identical(status, 429L)) 60 else 1
+  first_delay <- if (rate_limited) 60 else 1
   first_delay * backoff_base * (2^(attempt - 1L))
 }
 

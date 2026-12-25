@@ -418,4 +418,13 @@ test_that("rate limiting without Retry-After waits longer than an error", {
     .retry_delay_seconds(list("Retry-After" = "7"), 1L, 1, status = 429L),
     7
   )
+  # A server that refuses again was too optimistic about its own window.
+  expect_equal(
+    .retry_delay_seconds(list("Retry-After" = "1"), 3L, 1, status = 429L),
+    120
+  )
+  expect_equal(
+    .retry_delay_seconds(list("Retry-After" = "900"), 3L, 1, status = 429L),
+    900
+  )
 })
