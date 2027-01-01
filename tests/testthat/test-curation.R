@@ -669,3 +669,27 @@ test_that("several new IDs for one item are reported and excludable", {
   )
   expect_equal(nrow(plan("exclude")$additions), 0L)
 })
+
+test_that("plan_curation never deprecates IDs unsafe for Ranker commands", {
+  item_key <- "RYYVLZVUVIJVGH-UHFFFAOYSA-N"
+  plan_for <- function(ids) {
+    plan_curation(
+      data.frame(id = "2244", key = "BSYNRYMUTXBXSQ-UHFFFAOYSA-N"),
+      data.frame(
+        structure = "Q60235",
+        external_id = ids,
+        key = item_key,
+        statement_key = "BSYNRYMUTXBXSQ-UHFFFAOYSA-N"
+      ),
+      data.frame(structure = "Q60235", key = item_key),
+      "pubchem"
+    )
+  }
+
+  unsafe <- c("88|88", '88"88', "88\t88")
+  expect_identical(nrow(plan_for(unsafe)$ranker), 0L)
+  expect_identical(
+    plan_for(c("8888", unsafe))$ranker$ranker,
+    'Q60235|P662|"8888"|R-|P2241|Q25895909'
+  )
+})
