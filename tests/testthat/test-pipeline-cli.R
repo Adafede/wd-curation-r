@@ -695,3 +695,27 @@ test_that("claims too large for one query are fetched in key ranges", {
   expect_equal(plan$summary$n_wd_claims, 4L)
   expect_equal(plan$summary$n_additions, 0L)
 })
+
+test_that("a failed claims query is an error without a distinct fallback", {
+  endpoint <- "https://example.org/sparql"
+  for (fallback in list(NULL, endpoint)) {
+    state <- new.env(parent = emptyenv())
+    state$n_requests <- 0L
+    expect_error(
+      curate_database(
+        "pubchem",
+        endpoint = endpoint,
+        fallback_endpoint = fallback,
+        max_retries = 1L,
+        write = FALSE,
+        fetcher = function(url, destfile, ...) {
+          state$n_requests <- state$n_requests + 1L
+          writeLines("bad request", destfile)
+          list(status_code = 400L, headers = list(), path = destfile)
+        }
+      ),
+      "400"
+    )
+    expect_identical(state$n_requests, 1L)
+  }
+})
